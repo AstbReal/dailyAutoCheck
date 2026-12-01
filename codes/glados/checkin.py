@@ -206,6 +206,27 @@ class Checkin:
     def get_points(self, session):
         return self.request_json(session, self.POINTS_URL)
 
+    def fetch_points(self, session):
+        """查询当前积分，异常或返回异常码时返回 None（仅用于通知展示，不影响签到）。"""
+        try:
+            data = self.get_points(session)
+        except Exception as e:
+            print(f"查询积分失败：{e}")
+            return None
+        if not isinstance(data, dict) or data.get("code") != 0:
+            print(f"查询积分返回异常：{data}")
+            return None
+        return data
+
+    def points_line(self, points_data):
+        """把积分查询结果整理成通知里的一行，拿不到余额时返回 None。"""
+        if not isinstance(points_data, dict):
+            return None
+        balance = self.format_points(points_data.get("points"))
+        if balance is None:
+            return None
+        return f"- 当前积分：{balance}"
+
     @classmethod
     def build_cookies(cls, cookie_string):
         cookies = list()
@@ -292,21 +313,27 @@ class Checkin:
         return self.request_json(
             session, url, method=method, body=body, accept=self.EXCHANGE_ACCEPT)
 
-    def auto_exchange(self, session):
-        try:
-            points_data = self.get_points(session)
-        except Exception as e:
-            print(f"查询积分失败：{e}")
-            return "- 自动兑换：积分查询异常，已跳过"
+    def auto_exchange(self, session, points_data=None):
+        """兑换最高档套餐。
 
-        if points_data.get("code") != 0:
-            print(f"查询积分返回异常：{points_data}")
-            return f"- 自动兑换：积分查询失败（code={points_data.get('code')}）"
+        返回 (通知附加行 or None, 积分数据 or None, 是否真的兑换成功)。
+        points_data 可由调用方提前查好传进来，避免重复请求 /api/user/points。
+        """
+        if points_data is None:
+            try:
+                points_data = self.get_points(session)
+            except Exception as e:
+                print(f"查询积分失败：{e}")
+                return "- 自动兑换：积分查询异常，已跳过", None, False
+
+            if points_data.get("code") != 0:
+                print(f"查询积分返回异常：{points_data}")
+                return f"- 自动兑换：积分查询失败（code={points_data.get('code')}）", None, False
 
         today = self.latest_checkin_date(points_data)
         if today and today in self.exchanged_dates(points_data):
             print(f"{today} 已经兑换过，跳过自动兑换")
-            return None
+            return None, points_data, False
 
         try:
             current = float(points_data.get("points") or 0)
@@ -316,12 +343,12 @@ class Checkin:
         plan_name, plan_info = self.get_best_plan(points_data)
         if plan_info is None:
             print("未获取到可兑换套餐，跳过自动兑换")
-            return None
+            return None, points_data, False
 
         need = float(plan_info.get("points") or 0)
         if current < need:
             print(f"当前积分 {current:.0f}，未达到 {plan_name}（{need:.0f}），本次不兑换")
-            return None
+            return None, points_data, False
 
         result, error = None, ""
         for attempt in range(1, self.EXCHANGE_RETRIES + 1):
@@ -337,7 +364,7 @@ class Checkin:
         if result is None:
             info = f"- 自动兑换：{plan_name} 兑换请求失败（{self.EXCHANGE_RETRIES} 次尝试均异常：{error}）"
             print(info)
-            return info
+            return info, points_data, False
 
         code = result.get("code")
         if code != 0:
@@ -345,7 +372,7 @@ class Checkin:
             info = f"- 自动兑换：{plan_name} 兑换失败（{message}）" if message \
                 else f"- 自动兑换：{plan_name} 兑换失败（code={code}）"
             print(info)
-            return info
+            return info, points_data, False
 
         used = self.format_points(result.get("pointsUsed")) or f"{need:.0f}"
         days = result.get("daysAdded") or plan_info.get("days")
@@ -358,7 +385,7 @@ class Checkin:
 
         info = f"- 自动兑换：{plan_name} 兑换成功（{detail}）"
         print(info)
-        return info
+        return info, points_data, True
 
     def auto_check(self, cookie_string, auto_exchange=False):
         session = None
@@ -374,10 +401,21 @@ class Checkin:
             status_message = self.get_status(session)
             messages = [checkin_message, status_message]
 
+            # 签到成功后查一次积分：既用于通知里展示余额，也复用给自动兑换
+            points_data = self.fetch_points(session)
+            points_line = self.points_line(points_data)
+
+            exchange_message = None
             if auto_exchange:
-                exchange_message = self.auto_exchange(session)
-                if exchange_message:
-                    messages.append(exchange_message)
+                exchange_message, _, exchanged = self.auto_exchange(session, points_data)
+                if exchanged:
+                    # 兑换行里已带兑换后的余额，避免和签到后的积分重复展示
+                    points_line = None
+
+            if points_line:
+                messages.append(points_line)
+            if exchange_message:
+                messages.append(exchange_message)
         except Exception as e:
             print(f"GLaDOS 签到失败：{type(e).__name__}: {e}")
             return self.CODE_REQUEST_ERROR, [f"请求异常：{type(e).__name__}: {e}"]
