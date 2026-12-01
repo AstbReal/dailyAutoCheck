@@ -1,6 +1,7 @@
 glados-checkin.code-workspace
 secret*
 __pycache__
+.DS_Store
 .gitattributes
 *.ipynb
 *test.py
@@ -8,6 +9,7 @@ Test/
 daily_dev_win.yml
 .idea/
 .env
+.venv/
 .workbuddy/
 workbuddy_data.txt
 workbuddy_data.json
