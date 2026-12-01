@@ -92,7 +92,12 @@ class MsgSender:
                     account, resp, time, use, capacity, str_rat)
 
             if extras:
-                msg_str = msg_str + "\n" + "\n".join(extras)
+                # 附加行（当前积分、自动兑换结果）要和上面的状态行一样带 tab 缩进，
+                # 否则企业微信 / Bark 里会顶到最左边，和上面几行参差不齐
+                lines = [f"\t{line.strip()}"
+                         for extra in extras for line in str(extra).splitlines()
+                         if line.strip()]
+                msg_str = msg_str + "\n" + "\n".join(lines)
 
             self.send_all(self.notice_tokens, title, msg_str)
             print(msg_str)
