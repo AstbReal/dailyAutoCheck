@@ -176,6 +176,10 @@ GLaDOS 签到成功后，脚本会顺带查一次 `GET /api/user/points`，在�
 2. 通知复用本项目的通知体系，共享配置 `NOTICES` 与 GLaDOS 通用。
 3. 这条链路只用 `requests`，不需要浏览器，所以 workflow 里没有装 chromium 的步骤；
    依赖仍与 GLaDOS 共用同一份 `requirements.txt`，两个 workflow 只有「是否装浏览器」这一步不同。
+4. 签到结束后会额外调用 `billing/meter/get-user-resource-summary` 查询账户当前积分，
+   通知里会带上总积分、套餐名和各项积分明细（套餐基础积分 / 平台奖励积分等）。
+   该接口对 `User-Agent` 有校验，用 `python-requests` 默认 UA 会被 403（`code=10085`），
+   代码里统一用浏览器 UA，改动时别动这个请求头。
 
 ### 配置方法：
 
@@ -193,7 +197,7 @@ GLaDOS 签到成功后，脚本会顺带查一次 `GET /api/user/points`，在�
    >
    > 脚本会自动定位登录态、向桌面端取解密密钥、解开 token，并输出 `变量名=JSON` 格式的一行，整行复制到仓库 Secrets 即可；若输出文件已存在，会复用其中的 notice 通知配置，只刷新 token。
    >
-   > 解密依赖本机装有 WorkBuddy 桌面端（脚本自动查找 `WorkBuddy.exe`）；装在非常规目录时，用环境变量 `WORKBUDDY_EXE` 指定它的完整路径。
+   > 解密依赖本机装有 WorkBuddy 桌面端，脚本会自动定位可执行文件；5.12.3 起安装目录顶层的 `WorkBuddy.exe` 只是个启动器（会打印 `activation-log ... child-started` 并立刻退出），真正能执行 `ELECTRON_RUN_AS_NODE` 的是 `versions/<版本>/WorkBuddy-app.exe`，脚本已自动下钻到它。装在非常规目录时，用环境变量 `WORKBUDDY_EXE` 指定路径（指启动器也行，会被自动纠正）。
    >
 2. 在仓库 Settings → Secrets 中创建：
 
@@ -238,6 +242,17 @@ GLaDOS 签到成功后，脚本会顺带查一次 `GET /api/user/points`，在�
 
 ## 更新：
 
+- [2026-12-09](./README.md)
+
+  - **WorkBuddy 签到通知带上当前积分**：签到结束后调用
+    `billing/meter/get-user-resource-summary`，通知里追加总积分、套餐名与积分明细
+  - 该接口校验 `User-Agent`，默认 `python-requests` UA 返回 403 `code=10085`，
+    `checkin.py` 统一改用浏览器 UA（签到接口不受影响）
+  - **适配桌面端 5.12.3 的多版本目录结构**：顶层 `WorkBuddy.exe` 已变成启动器，
+    任何参数都会被忽略、只打印 `activation-log launch ... child-started` 就退出；
+    `at_rest.find_app_executable()` 现在会下钻到 `versions/<版本>/` 取版本号最大的
+    `WorkBuddy-app.exe`，`WORKBUDDY_EXE` 指向启动器时也会被自动纠正
+  - 密钥解析失败时的报错补充可执行文件路径与实际输出前 200 字符，不再把启动器输出误判为「版本变了」
 - [2026-12-01](./README.md)
 
   - **GLaDOS 签到通知带上当前积分**：签到成功后追加一行 `- 当前积分：123`
