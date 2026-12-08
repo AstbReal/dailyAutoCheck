@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import platform
+import re
 import subprocess
 
 SBOX = [
@@ -34,6 +35,36 @@ LOGGER_GET_JS = (
     "const b=process._linkedBinding('electron_browser_workbuddy_storage');"
     "const p=b.loggerGet();process.stdout.write(typeof p==='string'?p:JSON.stringify(p));"
 )
+VERSIONED_BINARY_NAMES = ("WorkBuddy-app.exe", "WorkBuddy-app", "WorkBuddy")
+
+
+def _version_key(name):
+    parts = re.findall(r"\d+", name)
+    return tuple(int(part) for part in parts) or (0,)
+
+
+def resolve_versioned_binary(path):
+    if not path:
+        return ""
+    root = os.path.join(os.path.dirname(path), "versions")
+    if not os.path.isdir(root):
+        return ""
+    try:
+        entries = sorted(os.listdir(root), key=_version_key, reverse=True)
+    except OSError:
+        return ""
+    for entry in entries:
+        for name in VERSIONED_BINARY_NAMES:
+            candidate = os.path.join(root, entry, name)
+            if os.path.isfile(candidate):
+                return candidate
+    return ""
+
+
+def pick_binary(path):
+    if not path or not os.path.exists(path):
+        return ""
+    return resolve_versioned_binary(path) or path
 
 
 def _xtime(value):
@@ -224,7 +255,7 @@ def _scanned_exe_paths():
 def find_app_executable():
     override = os.environ.get("WORKBUDDY_EXE", "").strip()
     if override and os.path.exists(override):
-        return override
+        return pick_binary(override)
     system = platform.system()
     candidates = []
     if system == "Windows":
@@ -242,10 +273,11 @@ def find_app_executable():
         ]
     for path in candidates:
         if path and os.path.exists(path):
-            return path
+            return pick_binary(path)
     for path in list(_scanned_exe_paths()) + [_powershell_exe_path()]:
-        if path and os.path.exists(path):
-            return path
+        picked = pick_binary(path)
+        if picked:
+            return picked
     raise SystemExit(
         "找不到 WorkBuddy 桌面端可执行文件，无法取出解密密钥。\n"
         "请设置环境变量 WORKBUDDY_EXE 指向它（例如 D:\\AI\\WorkBuddy\\WorkBuddy.exe）"
@@ -265,7 +297,14 @@ def load_build_payload():
     try:
         return json.loads(result.stdout)
     except ValueError as exc:
-        raise SystemExit(f"桌面端返回的密钥载荷无法解析（可能版本变了）: {exc}")
+        head = result.stdout.strip()[:200].replace("\n", " | ")
+        raise SystemExit(
+            f"桌面端返回的密钥载荷无法解析（可能版本变了）: {exc}\n"
+            f"可执行文件: {executable}\n"
+            f"实际输出: {head}\n"
+            "如果输出是 activation-log 之类的内容，说明命中了启动器而非 Electron 主程序，"
+            "请把 WORKBUDDY_EXE 指向 versions/<版本>/WorkBuddy-app.exe"
+        )
 
 
 def load_key():
