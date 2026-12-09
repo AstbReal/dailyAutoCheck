@@ -82,11 +82,12 @@ PANEL_HTML = """<!DOCTYPE html>
 <body>
 <div class="wrap">
   <h1>WorkBuddy 网页版凭据</h1>
-  <p class="sub">后台无头浏览器登录，扫码或手机号都行，不弹窗口；登录成功直接给出凭据整行。</p>
+  <p class="sub">后台无头浏览器登录，扫码或手机号都行，不弹窗口；登录成功直接给出可粘贴到 Secrets 的 JSON。</p>
 
   <div class="card">
     <div class="row">
       <input id="name" type="text" placeholder="账号名，例如 Jiay">
+      <input id="notice" type="text" placeholder="通知渠道（选填），如 企业微信">
       <button id="start" onclick="start()">开始登录</button>
       <button class="ghost" onclick="reset()">重置</button>
     </div>
@@ -115,13 +116,13 @@ PANEL_HTML = """<!DOCTYPE html>
 
   <div class="card result" id="result">
     <div class="row">
-      <button onclick="copyLine()">复制整行</button>
+      <button onclick="copyLine()">复制 JSON</button>
       <button class="ghost" onclick="saveLine()">保存到文件</button>
       <span class="meta" id="saveMsg"></span>
     </div>
     <div class="meta" id="meta"></div>
     <textarea id="line" readonly></textarea>
-    <div class="hint">凭据等同账号登录态，别截图外传；Cookie 与 UA 绑定，两个字段要一起用。</div>
+    <div class="hint">框里就是 Secrets 的值，直接粘；凭据等同登录态，别截图外传。</div>
   </div>
 </div>
 
@@ -144,7 +145,8 @@ async function start() {
   $('start').disabled = true;
   $('result').classList.remove('show');
   lastQr = '';
-  const r = await post('/api/start', {name});
+  const notice = $('notice').value.trim();
+  const r = await post('/api/start', {name, notice});
   if (!r.ok) {
     const err = await r.json();
     setState('error', err.error || '启动失败');
@@ -195,9 +197,10 @@ async function poll() {
     setState('done', '已获取凭据');
     $('start').disabled = false;
     if (s.result) {
-      $('line').value = s.result.line;
-      $('meta').textContent = '账号 ' + s.result.name + ' → 变量 ' + s.result.var_name +
-        '（今日已签到=' + s.result.checked_in + '，连续 ' + s.result.streak + ' 天）';
+      $('line').value = s.result.json;
+      window.__varName = s.result.var_name;
+      $('meta').textContent = '变量名 ' + s.result.var_name + '（今日已签到=' +
+        s.result.checked_in + '，连续 ' + s.result.streak + ' 天）';
       $('result').classList.add('show');
     }
   } else if (s.state === 'error') {
@@ -216,7 +219,7 @@ async function copyLine() {
 }
 
 async function saveLine() {
-  const r = await post('/api/save', {line: $('line').value});
+  const r = await post('/api/save', {line: $('line').value, var_name: window.__varName || ''});
   const data = await r.json();
   $('saveMsg').textContent = data.ok ? '已写入 ' + data.path : (data.error || '保存失败');
 }
@@ -318,7 +321,7 @@ def apply_command(page_phone, page_qr, cmd: dict) -> None:
         add_log(f"操作失败: {str(exc)[:120]}")
 
 
-def finalize(name: str, cookies: list[dict], user_agent: str) -> None:
+def finalize(name: str, notice: str, cookies: list[dict], user_agent: str) -> None:
     cookie = cookie_header(cookies)
     if not cookie:
         fail("没有取到 workbuddy.cn 的 Cookie")
@@ -330,17 +333,24 @@ def finalize(name: str, cookies: list[dict], user_agent: str) -> None:
     data_field = status.get("data") or {}
     var_name = f"{DEFAULT_PREFIX}{var_suffix(name)}"
     payload = {"name": name, "cookie": cookie, "user_agent": user_agent}
+    notice = (notice or "").strip()
+    if notice:
+        try:
+            payload["notice"] = json.loads(notice) if notice.startswith("{") else notice
+        except ValueError:
+            payload["notice"] = notice
     with LOCK:
         STATE.update(state="done", message="", qr="", result={
             "name": name,
             "var_name": var_name,
+            "json": json.dumps(payload, ensure_ascii=False),
             "line": build_line(var_name, payload),
             "checked_in": data_field.get("today_checked_in"),
             "streak": data_field.get("streak_days"),
         })
 
 
-def worker(name: str, timeout: int) -> None:
+def worker(name: str, notice: str, timeout: int) -> None:
     profile_dir = os.path.abspath(os.path.join(PROFILE_ROOT, var_suffix(name)))
     os.makedirs(profile_dir, exist_ok=True)
     add_log(f"浏览器 profile: {profile_dir}")
@@ -375,7 +385,7 @@ def worker(name: str, timeout: int) -> None:
                     user_agent = page_qr.evaluate("navigator.userAgent")
                     context.close()
                     add_log("登录成功，正在校验 Cookie")
-                    finalize(name, cookies, user_agent)
+                    finalize(name, notice, cookies, user_agent)
                     return
                 if time.time() - last_qr > QR_INTERVAL:
                     last_qr = time.time()
@@ -430,6 +440,7 @@ class Handler(BaseHTTPRequestHandler):
                     "result": None if STATE["result"] is None else {
                         "name": STATE["result"]["name"],
                         "var_name": STATE["result"]["var_name"],
+                        "json": STATE["result"]["json"],
                         "line": STATE["result"]["line"],
                         "checked_in": STATE["result"].get("checked_in"),
                         "streak": STATE["result"].get("streak"),
@@ -455,7 +466,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "已有登录进行中"}, 409)
                     return
                 STATE.update(state="running", message="", log=[], result=None, qr="", commands=[])
-            threading.Thread(target=worker, args=(name, DEFAULT_TIMEOUT), daemon=True).start()
+            threading.Thread(target=worker, args=(name, data.get("notice") or "", DEFAULT_TIMEOUT), daemon=True).start()
             self.send_json({"ok": True})
             return
 
@@ -488,7 +499,11 @@ class Handler(BaseHTTPRequestHandler):
             if not line or "=" not in line:
                 self.send_json({"error": "内容为空"}, 400)
                 return
-            var_name = line.split("=", 1)[0].strip()
+            var_name = (data.get("var_name") or "").strip()
+            if not var_name and line.startswith("{"):
+                var_name = "WORKBUDDY_USER_WEB"
+            if "=" not in line:
+                line = f"{var_name}={line}"
             path = os.path.abspath(DEFAULT_OUTPUT)
             try:
                 append_line(path, line, var_name)

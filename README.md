@@ -110,7 +110,8 @@ python -m codes.workbuddy.web_panel          # 自动打开 http://127.0.0.1:879
 ```
 
 - 微信扫码或手机号登录都在页面里完成，不弹浏览器窗口
-- 登录成功后页面给出 `WORKBUDDY_USER_XXX={...}` 一整行，复制到 Secrets 即可
+- 登录成功后页面直接给出 Secrets 的值（JSON，含 `name` / `cookie` / `user_agent` / `notice`），
+  粘到仓库 Secrets 里对应变量的值即可；页面同时显示该用哪个变量名
 - 面板会把 cookie 写进 `workbuddy_web_users.txt`（已 gitignore），也支持「复制整行」
 
 不想开面板也可以走命令行：
