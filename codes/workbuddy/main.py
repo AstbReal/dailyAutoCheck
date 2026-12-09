@@ -29,15 +29,10 @@ def run_check():
         msg_sender = MsgSender(user.get("token") or dict())
 
         print(f"第{user['id']}个账号正在签到...")
-        credential = {
-            "access_token": user.get("access_token") or "",
-            "cookie": user.get("cookie") or "",
-            "user_agent": user.get("user_agent") or "",
-            "uid": user.get("uid") or "",
-        }
+        token = user.get("access_token") or ""
         ok, title, content = checker.auto_check(
-            credential, user['name'],
-            extras=lambda: WorkBuddyGrowth(credential).collect(),
+            token, user['name'],
+            extras=lambda: WorkBuddyGrowth(token).collect(),
         )
 
         msg_sender.send(title, content)

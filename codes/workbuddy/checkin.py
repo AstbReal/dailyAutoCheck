@@ -1,9 +1,6 @@
-# encoding=utf8
 """WorkBuddy（腾讯 CodeBuddy/Copilot）每日签到接口封装。
 
-凭据支持两种：桌面端 accessToken（Bearer）与网页版 Cookie（httpOnly session）。
-accessToken 走 copilot.tencent.com，Cookie 走 www.workbuddy.cn/v2（网关只认网页版
-Cookie + 浏览器 UA 的组合）。通知统一走 codes/notice.py 的 MsgSender。
+凭据是桌面端 accessToken（Bearer），通知统一走 codes/notice.py 的 MsgSender。
 """
 from __future__ import annotations
 
@@ -13,7 +10,6 @@ import requests
 
 API_BASE = "https://copilot.tencent.com"
 WEB_ORIGIN = "https://www.workbuddy.cn"
-WEB_BASE = WEB_ORIGIN + "/v2"
 CHECKIN_STATUS_PATH = "/billing/meter/checkin-status"
 DAILY_CHECKIN_PATH = "/billing/meter/daily-checkin"
 RESOURCE_SUMMARY_PATH = "/billing/meter/get-user-resource-summary"
@@ -34,46 +30,20 @@ def _format_number(value) -> str:
     return f"{number:.2f}".rstrip("0").rstrip(".")
 
 
-def as_auth(credential) -> dict:
-    if isinstance(credential, dict):
-        return credential
-    return {"access_token": credential or ""}
-
-
-def _cookie_of(auth: dict) -> str:
-    return (auth.get("cookie") or "").strip()
-
-
-def _token_of(auth: dict) -> str:
-    return (auth.get("access_token") or "").strip()
-
-
 def is_configured(credential) -> bool:
-    auth = as_auth(credential)
-    return bool(_cookie_of(auth) or _token_of(auth))
-
-
-def default_base(credential) -> str:
-    return WEB_BASE if _cookie_of(as_auth(credential)) else API_BASE
+    return bool((credential or "").strip())
 
 
 def auth_headers(credential) -> dict:
-    auth = as_auth(credential)
-    headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
-    cookie = _cookie_of(auth)
-    if cookie:
-        headers["Cookie"] = cookie
-        headers["User-Agent"] = (auth.get("user_agent") or "").strip() or USER_AGENT
-        uid = (auth.get("uid") or "").strip()
-        if uid:
-            headers["X-User-Id"] = uid
-    else:
-        headers["Authorization"] = f"Bearer {_token_of(auth)}"
-    return headers
+    return {
+        "Authorization": f"Bearer {(credential or '').strip()}",
+        "Content-Type": "application/json",
+        "User-Agent": USER_AGENT,
+    }
 
 
 def api_request(method: str, path: str, credential, body=None, base: str | None = None) -> dict | None:
-    url = (base or default_base(credential)).rstrip("/") + path
+    url = (base or API_BASE).rstrip("/") + path
     payload = None if method.upper() == "GET" else (body if body is not None else {})
     try:
         resp = requests.request(
@@ -108,8 +78,7 @@ class WorkBuddyCheckin:
         return self._request(DAILY_CHECKIN_PATH, credential)
 
     def get_credit_summary(self, credential) -> dict | None:
-        base = WEB_ORIGIN if _cookie_of(as_auth(credential)) else API_BASE
-        return api_request("POST", RESOURCE_SUMMARY_PATH, credential, base=base)
+        return api_request("POST", RESOURCE_SUMMARY_PATH, credential)
 
     def credit_lines(self, credential) -> list[str]:
         summary = self.get_credit_summary(credential)
@@ -154,7 +123,7 @@ class WorkBuddyCheckin:
             return ok, title, "\n".join([f"账号: {account_name}", *lines, f"时间: {now}"])
 
         if not is_configured(credential):
-            return build(False, "❌ WorkBuddy 签到失败", ["未配置 accessToken 或 cookie"], with_credit=False)
+            return build(False, "❌ WorkBuddy 签到失败", ["未配置 accessToken"], with_credit=False)
 
         print("   查询签到状态...")
         status_data = self.get_checkin_status(credential)
