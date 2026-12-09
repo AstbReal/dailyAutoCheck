@@ -1,6 +1,9 @@
+# encoding=utf8
 """WorkBuddy（腾讯 CodeBuddy/Copilot）每日签到接口封装。
 
-凭据是桌面端 accessToken（Bearer），通知统一走 codes/notice.py 的 MsgSender。
+凭据是网页版登录的 httpOnly Cookie + 浏览器原样 UA（网关会校验 UA），
+由 codes/workbuddy/web_login.py 或 web_panel.py 获取。
+通知统一走 codes/notice.py 的 MsgSender。
 """
 from __future__ import annotations
 
@@ -8,15 +11,14 @@ from datetime import datetime
 
 import requests
 
-API_BASE = "https://copilot.tencent.com"
 WEB_ORIGIN = "https://www.workbuddy.cn"
-CHECKIN_STATUS_PATH = "/billing/meter/checkin-status"
-DAILY_CHECKIN_PATH = "/billing/meter/daily-checkin"
+CHECKIN_STATUS_PATH = "/v2/billing/meter/checkin-status"
+DAILY_CHECKIN_PATH = "/v2/billing/meter/daily-checkin"
 RESOURCE_SUMMARY_PATH = "/billing/meter/get-user-resource-summary"
 REQUEST_TIMEOUT = 20
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) WorkBuddy/1.0 Chrome/140.0.0.0 Electron/38.0.0 Safari/537.36"
+    "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 )
 
 
@@ -30,20 +32,31 @@ def _format_number(value) -> str:
     return f"{number:.2f}".rstrip("0").rstrip(".")
 
 
+def as_auth(credential) -> dict:
+    if isinstance(credential, dict):
+        return credential
+    return {"cookie": credential or ""}
+
+
 def is_configured(credential) -> bool:
-    return bool((credential or "").strip())
+    return bool((as_auth(credential).get("cookie") or "").strip())
 
 
 def auth_headers(credential) -> dict:
-    return {
-        "Authorization": f"Bearer {(credential or '').strip()}",
+    auth = as_auth(credential)
+    headers = {
+        "Cookie": (auth.get("cookie") or "").strip(),
         "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
+        "User-Agent": (auth.get("user_agent") or "").strip() or USER_AGENT,
     }
+    uid = (auth.get("uid") or "").strip()
+    if uid:
+        headers["X-User-Id"] = uid
+    return headers
 
 
-def api_request(method: str, path: str, credential, body=None, base: str | None = None) -> dict | None:
-    url = (base or API_BASE).rstrip("/") + path
+def api_request(method: str, path: str, credential, body=None) -> dict | None:
+    url = WEB_ORIGIN + path
     payload = None if method.upper() == "GET" else (body if body is not None else {})
     try:
         resp = requests.request(
@@ -78,7 +91,7 @@ class WorkBuddyCheckin:
         return self._request(DAILY_CHECKIN_PATH, credential)
 
     def get_credit_summary(self, credential) -> dict | None:
-        return api_request("POST", RESOURCE_SUMMARY_PATH, credential)
+        return self._request(RESOURCE_SUMMARY_PATH, credential)
 
     def credit_lines(self, credential) -> list[str]:
         summary = self.get_credit_summary(credential)
@@ -123,12 +136,12 @@ class WorkBuddyCheckin:
             return ok, title, "\n".join([f"账号: {account_name}", *lines, f"时间: {now}"])
 
         if not is_configured(credential):
-            return build(False, "❌ WorkBuddy 签到失败", ["未配置 accessToken"], with_credit=False)
+            return build(False, "❌ WorkBuddy 签到失败", ["未配置 cookie"], with_credit=False)
 
         print("   查询签到状态...")
         status_data = self.get_checkin_status(credential)
         if status_data is None:
-            return build(False, "❌ WorkBuddy 签到失败", ["查询签到状态失败，请检查凭据是否过期"], with_credit=False)
+            return build(False, "❌ WorkBuddy 签到失败", ["查询签到状态失败，请检查 cookie 是否过期"], with_credit=False)
 
         # 响应结构: {"code":0, "data":{...}}；today_checked_in 字段可能不可靠，
         # 实际以 daily-checkin 的 code=10001（今日已签到）为准

@@ -32,11 +32,11 @@ codes/
 ├── notice.py    # 共用：通知发送
 ├── glados/      # GLaDOS 签到，入口 main.py
 └── workbuddy/
-    ├── main.py     # WorkBuddy 签到入口
-    ├── checkin.py  # 签到与积分查询
-    ├── growth.py   # 成长中心自动领取
-    ├── at_rest.py  # 解密桌面端登录态
-    └── gen_data.py # 从桌面端提取 accessToken
+    ├── main.py       # WorkBuddy 签到入口
+    ├── checkin.py    # 签到与积分查询（Cookie 鉴权）
+    ├── growth.py     # 成长中心自动领取
+    ├── web_login.py  # 命令行登录，输出 Cookie 凭据
+    └── web_panel.py  # 本地网页面板，扫码/手机号登录（推荐）
 .github/workflows/
 ├── daily_master.yml       # GLaDOS
 └── workbuddy_checkin.yml  # WorkBuddy
@@ -79,16 +79,17 @@ GLaDOS（用 `cookies`）：
 {"name": "Sulivia", "cookies": "gld:sess=xxx; gld:sess.sig=xxx", "notice": "企业微信", "auto_exchange": false}
 ```
 
-WorkBuddy（用 `access_token`）：
+WorkBuddy（用 `cookie`，必须同时带 `user_agent`）：
 
 ```json
-{"name": "Andy", "access_token": "xxx", "notice": "企业微信"}
+{"name": "Andy", "cookie": "session=xxx; session_2=xxx", "user_agent": "Mozilla/5.0 ...", "notice": "企业微信"}
 ```
 
 | 字段 | 说明 |
 | --- | --- |
 | `name` | 选填，展示名，默认取变量名后缀 |
-| `cookies` / `access_token` | 必填，账号凭据 |
+| `cookies` / `cookie` | 必填，账号凭据；GLaDOS 用 `cookies`，WorkBuddy 用 `cookie` |
+| `user_agent` | WorkBuddy 必填，与 cookie 一起从浏览器取出，二者必须匹配 |
 | `auto_exchange` | 选填，仅 GLaDOS，签到后自动兑换最高档套餐，默认 `false` |
 | `notice` | 选填，通知渠道；可写渠道名字符串引用 `NOTICES`（推荐），或直接写完整配置 |
 
@@ -102,15 +103,23 @@ WorkBuddy（用 `access_token`）：
 **GLaDOS**：登录后按 F12 → Network → 刷新页面，复制整串 Cookie（`gld:sess=...; gld:sess.sig=...`）。
 不要只挑某个 cookie，整串粘进去。
 
-**WorkBuddy**：桌面端登录后运行
+**WorkBuddy**：跑本地面板，登录后凭据直接显示在网页上：
 
 ```bash
-python -m codes.workbuddy.gen_data -n Andy    # 输出到 workbuddy_user.txt
-python -m codes.workbuddy.gen_data --print    # 只打印
+python -m codes.workbuddy.web_panel          # 自动打开 http://127.0.0.1:8791/
 ```
 
-登录态文件里的 token 是加密的，脚本会向桌面端取密钥解密，输出 `变量名=JSON` 一整行，
-整行复制到 Secrets 即可。装在非常规目录时用环境变量 `WORKBUDDY_EXE` 指定可执行文件。
+- 微信扫码或手机号登录都在页面里完成，不弹浏览器窗口
+- 登录成功后页面给出 `WORKBUDDY_USER_XXX={...}` 一整行，复制到 Secrets 即可
+- 面板会把 cookie 写进 `workbuddy_web_users.txt`（已 gitignore），也支持「复制整行」
+
+不想开面板也可以走命令行：
+
+```bash
+python -m codes.workbuddy.web_login -n Andy --print
+```
+
+两种方式都是**网页版会话**，与桌面端互不影响，多个账号各自登录一次即可。
 
 ## 运行时间
 
@@ -129,18 +138,19 @@ python -m codes.workbuddy.gen_data --print    # 只打印
 ## 常见问题
 
 **WorkBuddy 能配多个账号吗？**
-能，但每个账号的 token 必须来自不同的客户端。WorkBuddy 桌面端同一时刻只能保持一个有效会话，
-在客户端里「登录其他账号」会吊销上一个账号的会话（旧 token 立刻 401）。所以多账号要分别用不同机器、
-不同 Windows 用户或虚拟机各登录一次。
+能。凭据来自网页版登录，每次登录是独立会话，多个账号各登录一次、各配一个 Secret 即可，
+不用碰桌面端的账号切换（桌面端「登录其他账号」会吊销上一个会话，所以不要用它来收集凭据）。
 
-**WorkBuddy token 多久过期？**
-JWT 有效期 28 天。到期后重新跑一次 `gen_data` 更新 Secret，不需要改配置。
+**WorkBuddy cookie 多久过期？**
+比桌面端 token 短，具体由服务端会话决定。签到失败提示 cookie 过期时，重新跑一次面板登录、
+更新对应 Secret 即可，配置不用改。
 
 **签到成功但通知里没有积分行？**
-积分查询失败只打印日志，不影响签到结果。确认 token 未过期即可。
+积分查询失败只打印日志，不影响签到结果。确认 cookie 未过期即可。
 
 **WorkBuddy 请求返回 403 / code=10085？**
-网关校验 User-Agent，代码里已统一使用浏览器 UA，不要改成默认的 `python-requests`。
+网关同时校验 Cookie 和 User-Agent，两者必须成对使用。面板生成的凭据已经把 UA 一起存进去了，
+手动拼的时候别只复制 cookie。
 
 ## 部署到自建面板
 

@@ -159,6 +159,9 @@ def load_users_from_env_prefix(prefix: str, notices: dict | None = None) -> list
             "name": data.get("name") or suffix,     # 展示名，默认用变量名后缀
             "access_token": token,
             "cookies": token,
+            "cookie": data.get("cookie") or "",
+            "user_agent": data.get("user_agent") or "",
+            "uid": data.get("uid") or "",
             "auto_exchange": to_bool(data.get("auto_exchange")),  # 自动兑换开关（GLaDOS）
             "token": build_notice_config(data.get("notice"), notices),
         })
