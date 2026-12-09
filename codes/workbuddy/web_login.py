@@ -61,11 +61,10 @@ def verify(cookie: str, user_agent: str) -> dict | None:
         return None
 
 
-def wait_for_login(page, timeout: int, on_message=None, on_qr=None) -> bool:
+def wait_for_login(page, timeout: int, on_message=None) -> bool:
     log = on_message or emit
     deadline = time.time() + timeout
     last_report = 0.0
-    last_qr = 0.0
     while time.time() < deadline:
         try:
             if page.is_closed():
@@ -86,15 +85,6 @@ def wait_for_login(page, timeout: int, on_message=None, on_qr=None) -> bool:
 
         if status == 200 and code in (0, 10001):
             return True
-
-        if on_qr and time.time() - last_qr > 3:
-            last_qr = time.time()
-            try:
-                shot = page.locator(".wb-login-v3-qrcode").first.screenshot(timeout=4000)
-                if shot and len(shot) > 4000:
-                    on_qr(shot)
-            except Exception:
-                pass
 
         if time.time() - last_report > 15:
             last_report = time.time()
@@ -117,7 +107,7 @@ def append_line(path: str, line: str, var_name: str) -> None:
         f.write("\n".join(lines) + "\n")
 
 
-def run_login(name: str, profile: str = "", timeout: int = LOGIN_TIMEOUT, on_message=None, on_qr=None) -> dict:
+def run_login(name: str, profile: str = "", timeout: int = LOGIN_TIMEOUT, on_message=None) -> dict:
     log = on_message or emit
     profile = profile or var_suffix(name)
     profile_dir = os.path.abspath(os.path.join(PROFILE_ROOT, profile))
@@ -136,7 +126,7 @@ def run_login(name: str, profile: str = "", timeout: int = LOGIN_TIMEOUT, on_mes
             )
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(CONSOLE_URL, wait_until="domcontentloaded", timeout=60000)
-            if not wait_for_login(page, timeout, on_message=log, on_qr=on_qr):
+            if not wait_for_login(page, timeout, on_message=log):
                 context.close()
                 return {"error": "等待登录超时，未拿到有效凭据"}
             cookies = context.cookies()
