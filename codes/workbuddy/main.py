@@ -4,6 +4,7 @@ import sys
 from ..config import Config
 from ..notice import MsgSender
 from .checkin import WorkBuddyCheckin
+from .growth import WorkBuddyGrowth
 
 USER_PREFIX = 'WORKBUDDY_USER_'
 NOTICES_ENV = 'NOTICES'
@@ -28,7 +29,16 @@ def run_check():
         msg_sender = MsgSender(user.get("token") or dict())
 
         print(f"第{user['id']}个账号正在签到...")
-        ok, title, content = checker.auto_check(user.get("access_token"), user['name'])
+        credential = {
+            "access_token": user.get("access_token") or "",
+            "cookie": user.get("cookie") or "",
+            "user_agent": user.get("user_agent") or "",
+            "uid": user.get("uid") or "",
+        }
+        ok, title, content = checker.auto_check(
+            credential, user['name'],
+            extras=lambda: WorkBuddyGrowth(credential).collect(),
+        )
 
         msg_sender.send(title, content)
         print(f"[{user['name']}] {title}")
