@@ -180,6 +180,14 @@ GLaDOS 签到成功后，脚本会顺带查一次 `GET /api/user/points`，在�
    通知里会带上总积分、套餐名和各项积分明细（套餐基础积分 / 平台奖励积分等）。
    该接口对 `User-Agent` 有校验，用 `python-requests` 默认 UA 会被 403（`code=10085`），
    代码里统一用浏览器 UA，改动时别动这个请求头。
+5. 签到之后还会跑一遍成长中心（`/v2/activity/growth`，见 `codes/workbuddy/growth.py`）：
+   - **Buddy 旅行**：到了就领礼物，没派就派一趟（一天只能派一次，所以「一天一次」的任务也能自洽：
+     今天的行程明天回来，明天跑的时候先领再派）
+   - **连登兑换**：7d / 14d / 28d 档位解锁后自动兑换
+   - **断登补签**：有补登卡且有漏签日期时补一天
+   - **盲盒 / Buddy 宝箱**：有抽奖次数、能量够 10 才开（`client_token` 用随机 uuid，不需要签名）
+   - **成长任务**：只领「已接受且进度已完成」的奖励，不接需要真实行为的新任务
+   所有写操作只在「该做」的时候发一次，重复运行不会重复领取。
 
 ### 配置方法：
 
@@ -253,6 +261,12 @@ GLaDOS 签到成功后，脚本会顺带查一次 `GET /api/user/points`，在�
     `at_rest.find_app_executable()` 现在会下钻到 `versions/<版本>/` 取版本号最大的
     `WorkBuddy-app.exe`，`WORKBUDDY_EXE` 指向启动器时也会被自动纠正
   - 密钥解析失败时的报错补充可执行文件路径与实际输出前 200 字符，不再把启动器输出误判为「版本变了」
+  - **接入成长中心**：新增 `codes/workbuddy/growth.py`，签到后自动领旅行礼物、派 Buddy、
+    连登兑换、断登补签、开盲盒与 Buddy 宝箱、领已完成任务奖励；写操作只在需要时发一次
+  - **凭据支持网页版 Cookie**：`checkin.py` 增加 cookie 模式（走 `www.workbuddy.cn/v2`，
+    必须带浏览器原样 UA），并新增 `codes/workbuddy/web_login.py` 获取 Cookie
+  - **修复环境变量误识别**：`WORKBUDDY_USER_DATA_DIR` 这类同前缀的客户端变量曾被当成账号，
+    现在裸字符串必须是 JWT 或 Cookie 形状才会被接受
 - [2026-12-01](./README.md)
 
   - **GLaDOS 签到通知带上当前积分**：签到成功后追加一行 `- 当前积分：123`

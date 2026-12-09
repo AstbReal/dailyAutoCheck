@@ -101,6 +101,14 @@ def build_notice_config(notice, shared: dict | None = None) -> dict:
     return dict()
 
 
+def looks_like_credential(raw: str) -> bool:
+    """判断裸字符串是否像凭据（JWT 或 Cookie），用于过滤同前缀的非账号变量。"""
+    parts = raw.split(".")
+    if len(parts) == 3 and all(len(part) > 10 for part in parts):
+        return True
+    return "=" in raw and len(raw) >= 20
+
+
 def load_users_from_env_prefix(prefix: str, notices: dict | None = None) -> list[dict]:
     """扫描以 prefix 开头的环境变量，每个变量即一个账号。
 
@@ -131,8 +139,10 @@ def load_users_from_env_prefix(prefix: str, notices: dict | None = None) -> list
         try:
             data = json.loads(raw)
         except ValueError:
-            # 允许直接把 token 粘进来（不是合法 JSON 时按纯字符串处理）
-            if " " not in raw and len(raw) > 20:
+            # 允许直接把 token 粘进来（不是合法 JSON 时按纯字符串处理），
+            # 但必须是 JWT 或 Cookie 形状，避免把 WORKBUDDY_USER_DATA_DIR 这类
+            # 客户端自己设置的环境变量当成账号
+            if looks_like_credential(raw):
                 data = {"access_token": raw}
             else:
                 print(f"{key} 不是合法的JSON，已跳过")
@@ -149,6 +159,9 @@ def load_users_from_env_prefix(prefix: str, notices: dict | None = None) -> list
             "name": data.get("name") or suffix,     # 展示名，默认用变量名后缀
             "access_token": token,
             "cookies": token,
+            "cookie": data.get("cookie") or "",
+            "user_agent": data.get("user_agent") or "",
+            "uid": data.get("uid") or "",
             "auto_exchange": to_bool(data.get("auto_exchange")),  # 自动兑换开关（GLaDOS）
             "token": build_notice_config(data.get("notice"), notices),
         })
