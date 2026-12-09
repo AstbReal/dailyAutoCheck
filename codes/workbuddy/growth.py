@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 
-from .checkin import WEB_BASE, _format_number, api_request
+from .checkin import WEB_ORIGIN, _format_number, api_request
 
 GROWTH_PREFIX = "/activity/growth"
 REDEEM_STATUSES = ("available", "unlocked", "can_redeem", "claimable", "redeemable")
@@ -17,13 +17,13 @@ class WorkBuddyGrowth:
         self.lines: list[str] = []
 
     def get(self, path: str) -> dict:
-        resp = api_request("GET", GROWTH_PREFIX + path, self.credential, base=WEB_BASE)
+        resp = api_request("GET", GROWTH_PREFIX + path, self.credential, base=WEB_ORIGIN)
         if not resp or resp.get("code") != 0:
             return {}
         return resp.get("data") or {}
 
     def post(self, path: str, body=None) -> dict | None:
-        resp = api_request("POST", GROWTH_PREFIX + path, self.credential, body=body or {}, base=WEB_BASE)
+        resp = api_request("POST", GROWTH_PREFIX + path, self.credential, body=body or {}, base=WEB_ORIGIN)
         if not resp or resp.get("code") != 0:
             if resp:
                 print(f"   {path} 失败: code={resp.get('code')} {resp.get('msg')}")

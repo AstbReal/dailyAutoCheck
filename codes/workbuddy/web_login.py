@@ -70,17 +70,32 @@ def wait_for_login(page, timeout: int) -> bool:
             if page.is_closed():
                 return False
             url = page.url
-            state = page.evaluate(LOGIN_PROBE_JS)
         except PlaywrightError:
             return False
-        if state.get("status") == 200 and state.get("code") in (0, 10001):
+
+        status = -1
+        code = None
+        try:
+            state = page.evaluate(LOGIN_PROBE_JS)
+            status = state.get("status")
+            code = state.get("code")
+        except PlaywrightError as exc:
+            # 跳转/登录过程中执行上下文会被销毁，这类错误不代表结束
+            if "closed" in str(exc).lower() and "context" not in str(exc).lower():
+                return False
+
+        if status == 200 and code in (0, 10001):
             return True
         if "/auth/realms/" not in url and "workbuddy.cn" in url:
             return True
         if time.time() - last_report > 30:
             last_report = time.time()
-            emit(f"   等待中… 当前页面: {url[:110]} (探测 HTTP {state.get('status')})")
-        page.wait_for_timeout(POLL_MS)
+            emit(f"   等待中… 当前页面: {url[:110]} (探测 HTTP {status})")
+
+        try:
+            page.wait_for_timeout(POLL_MS)
+        except PlaywrightError:
+            return False
     return False
 
 

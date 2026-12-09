@@ -12,7 +12,8 @@ from datetime import datetime
 import requests
 
 API_BASE = "https://copilot.tencent.com"
-WEB_BASE = "https://www.workbuddy.cn/v2"
+WEB_ORIGIN = "https://www.workbuddy.cn"
+WEB_BASE = WEB_ORIGIN + "/v2"
 CHECKIN_STATUS_PATH = "/billing/meter/checkin-status"
 DAILY_CHECKIN_PATH = "/billing/meter/daily-checkin"
 RESOURCE_SUMMARY_PATH = "/billing/meter/get-user-resource-summary"
@@ -107,7 +108,8 @@ class WorkBuddyCheckin:
         return self._request(DAILY_CHECKIN_PATH, credential)
 
     def get_credit_summary(self, credential) -> dict | None:
-        return self._request(RESOURCE_SUMMARY_PATH, credential)
+        base = WEB_ORIGIN if _cookie_of(as_auth(credential)) else API_BASE
+        return api_request("POST", RESOURCE_SUMMARY_PATH, credential, base=base)
 
     def credit_lines(self, credential) -> list[str]:
         summary = self.get_credit_summary(credential)
