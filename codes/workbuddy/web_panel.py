@@ -53,8 +53,9 @@ PANEL_HTML = """<!DOCTYPE html>
   p.sub { color:var(--muted); margin:0 0 20px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
   .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  input[type=text] { flex:1 1 200px; background:#0c0e12; color:var(--text);
+  input[type=text], select { flex:1 1 200px; background:#0c0e12; color:var(--text);
     border:1px solid var(--line); border-radius:8px; padding:9px 12px; font:inherit; }
+  select { flex:0 0 150px; cursor:pointer; }
   button { border:0; border-radius:8px; padding:9px 14px; font:inherit; cursor:pointer;
     background:var(--accent); color:#fff; }
   button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
@@ -87,7 +88,10 @@ PANEL_HTML = """<!DOCTYPE html>
   <div class="card">
     <div class="row">
       <input id="name" type="text" placeholder="账号名，例如 Jiay">
-      <input id="notice" type="text" placeholder="通知渠道（选填），如 企业微信">
+      <select id="notice">
+        <option value="思木云枢">思木云枢</option>
+        <option value="企业微信">企业微信</option>
+      </select>
       <button id="start" onclick="start()">开始登录</button>
       <button class="ghost" onclick="reset()">重置</button>
     </div>
