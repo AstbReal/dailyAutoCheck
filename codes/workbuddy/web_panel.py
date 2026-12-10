@@ -40,103 +40,219 @@ PANEL_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WorkBuddy 网页版凭据</title>
+<title>WorkBuddy 凭据</title>
 <style>
-  :root { --bg:#0f1115; --card:#171a21; --line:#262b36; --text:#e6e9ef;
-          --muted:#8b93a3; --accent:#4c8dff; --ok:#35c07a; --warn:#f0b429; }
+  :root {
+    --bg: oklch(15.5% 0.008 255);
+    --panel: oklch(18.8% 0.010 255);
+    --line: oklch(31% 0.012 255);
+    --ink: oklch(93% 0.008 255);
+    --dim: oklch(63% 0.012 255);
+    --accent: oklch(74% 0.135 62);
+    --accent-ink: oklch(20% 0.03 62);
+    --ok: oklch(75% 0.13 155);
+    --bad: oklch(64% 0.19 25);
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text);
-         font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
-  .wrap { max-width: 900px; margin:0 auto; padding:32px 20px 80px; }
-  h1 { font-size:20px; margin:0 0 6px; }
-  h2 { font-size:15px; margin:0 0 14px; color:var(--muted); font-weight:600; }
-  p.sub { color:var(--muted); margin:0 0 20px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  input[type=text] { flex:1 1 200px; background:#0c0e12; color:var(--text);
-    border:1px solid var(--line); border-radius:8px; padding:9px 12px; font:inherit; }
-  button { border:0; border-radius:8px; padding:9px 14px; font:inherit; cursor:pointer;
-    background:var(--accent); color:#fff; }
-  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
-  button:disabled { opacity:.45; cursor:not-allowed; }
-  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
-  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
-  .qr { display:flex; justify-content:center; min-height:212px; align-items:center; }
-  .qr img { width:212px; height:212px; background:#fff; padding:8px; border-radius:10px; }
-  .status { display:flex; gap:10px; align-items:center; color:var(--muted); margin-top:12px; }
-  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); }
-  .dot.running { background:var(--warn); animation:pulse 1.2s infinite; }
-  .dot.done { background:var(--ok); }
-  .dot.error { background:#e5484d; }
-  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
-  .log { margin:14px 0 0; padding:12px; background:#0c0e12; border:1px solid var(--line);
-         border-radius:8px; height:96px; overflow:auto; color:var(--muted); font-size:12px; }
-  .result { display:none; }
-  .result.show { display:block; }
-  textarea { width:100%; height:120px; resize:vertical; background:#0c0e12; color:var(--text);
-    border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 Consolas,monospace; }
-  .meta { color:var(--muted); font-size:12px; margin:8px 0; }
-  .hint { color:var(--warn); font-size:12px; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.65 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    background-image:
+      linear-gradient(to right, oklch(23% 0.01 255 / .55) 1px, transparent 1px),
+      linear-gradient(to bottom, oklch(23% 0.01 255 / .35) 1px, transparent 1px);
+    background-size: 72px 72px, 72px 72px;
+    background-position: center top;
+  }
+  .shell { max-width: 880px; margin: 0 auto; padding: 44px 24px 96px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 34px; }
+  .brand { font-family: var(--mono); font-size: 12px; letter-spacing: .22em; color: var(--dim); text-transform: uppercase; }
+  .brand b { color: var(--ink); font-weight: 700; }
+  .brand span { color: var(--accent); }
+  .status { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11.5px;
+            letter-spacing: .08em; color: var(--dim); border: 1px solid var(--line);
+            padding: 5px 10px; background: var(--panel); }
+  .dot { width: 6px; height: 6px; background: var(--dim); }
+  .dot.running { background: var(--accent); animation: blink 1.1s steps(2, jump-none) infinite; }
+  .dot.done { background: var(--ok); }
+  .dot.error { background: var(--bad); }
+  @keyframes blink { 50% { opacity: .18; } }
+
+  .block { border-top: 1px solid var(--line); padding: 22px 0 4px; }
+  .block-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+  .num { font-family: var(--mono); font-size: 11px; color: var(--accent); letter-spacing: .12em; }
+  h2 { font-size: 13px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase;
+       font-family: var(--mono); color: var(--dim); margin: 0; }
+
+  .fields { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+  label { display: flex; flex-direction: column; gap: 7px; flex: 1 1 220px;
+          font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: var(--dim); }
+  input[type=text] {
+    width: 100%; background: transparent; color: var(--ink); border: 0;
+    border-bottom: 1px solid var(--line); padding: 8px 2px; font: 15px/1.4 inherit;
+    font-family: "Segoe UI", "PingFang SC", sans-serif; outline: none;
+    transition: border-color .18s ease;
+  }
+  input[type=text]:focus { border-bottom-color: var(--accent); }
+  input::placeholder { color: oklch(48% 0.01 255); }
+
+  .actions { display: flex; gap: 10px; flex: 0 0 auto; }
+  button {
+    font-family: var(--mono); font-size: 12px; letter-spacing: .1em; text-transform: uppercase;
+    background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent);
+    padding: 10px 18px; cursor: pointer; transition: transform .12s ease, filter .18s ease;
+  }
+  button:hover { filter: brightness(1.08); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .38; cursor: not-allowed; }
+  button.ghost { background: transparent; color: var(--dim); border-color: var(--line); }
+  button.ghost:hover { color: var(--ink); border-color: var(--dim); }
+
+  .combo { position: relative; display: flex; align-items: center; }
+  .combo input { padding-right: 26px; }
+  .chev { background: transparent; border: 0; border-left: 1px solid var(--line);
+          color: var(--dim); padding: 0 0 0 10px; height: 30px; font-size: 10px;
+          cursor: pointer; flex: 0 0 auto; margin-left: -26px; }
+  .chev:hover { color: var(--accent); }
+  .menu { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 20;
+          list-style: none; margin: 0; padding: 4px; background: var(--panel);
+          border: 1px solid var(--line); display: none; }
+  .menu.open { display: block; }
+  .menu li { padding: 8px 10px; font-family: "Segoe UI", "PingFang SC", sans-serif;
+             font-size: 14px; color: var(--ink); cursor: pointer; }
+  .menu li:hover { background: oklch(24% 0.012 255); color: var(--accent); }
+
+  .idle { border-left: 2px solid var(--accent); padding: 4px 0 4px 18px; margin-bottom: 8px; }
+  .idle-title { font-family: var(--mono); font-size: 12px; letter-spacing: .18em;
+                text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+  .idle ol { margin: 0; padding-left: 18px; color: var(--dim); font-size: 13px; }
+  .idle li { margin: 4px 0; }
+
+  .modes { display: none; gap: 10px; margin-bottom: 18px; }
+  .mode { flex: 1 1 0; padding: 12px 18px; }
+
+  .stage { display: none; border: 1px solid var(--line); background: var(--panel); padding: 20px; gap: 22px; }
+  #qrCard { grid-template-columns: 208px 1fr; align-items: center; }
+  #qrCard #qr { width: 208px; height: 208px; background: #fff; padding: 8px; display: none; }
+  .stage-side { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+  .stage-side p { margin: 0; color: var(--dim); font-size: 13px; }
+  #phoneCard { flex-direction: column; gap: 18px; align-items: stretch; }
+  #phoneCard label { flex: 0 0 auto; }
+  #phoneCard .row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  #phoneCard .row label { flex: 1 1 160px; }
+  #phoneCard .row button { align-self: flex-end; }
+  #phoneCard .row button { flex: 0 0 auto; }
+
+  pre#log {
+    margin: 0; padding: 14px 16px; background: oklch(13% 0.008 255); border: 1px solid var(--line);
+    height: 108px; overflow: auto; color: var(--dim); font-family: var(--mono);
+    font-size: 11.5px; line-height: 1.7; white-space: pre-wrap;
+  }
+  #logBlock { display: none; }
+
+  .result { display: none; }
+  .result.show { display: block; }
+  #meta { font-family: var(--mono); font-size: 11.5px; color: var(--accent);
+          letter-spacing: .06em; margin-bottom: 10px; word-break: break-all; }
+  textarea {
+    width: 100%; height: 118px; resize: vertical; background: oklch(13% 0.008 255);
+    color: var(--ink); border: 1px solid var(--line); padding: 14px;
+    font: 12.5px/1.65 var(--mono); outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+  .result .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .warn { color: oklch(72% 0.08 62); font-size: 12px; margin: 14px 0 0; }
+
+  @media (max-width: 640px) {
+    .shell { padding: 30px 16px 70px; }
+    #qrCard { grid-template-columns: 1fr; justify-items: center; }
+    .actions { width: 100%; }
+    .actions button { flex: 1; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>WorkBuddy 网页版凭据</h1>
-  <p class="sub">后台无头浏览器登录，扫码或手机号都行，不弹窗口；登录成功直接给出可粘贴到 Secrets 的 JSON。</p>
-
-  <div class="card">
-    <div class="row">
-      <input id="name" type="text" placeholder="账号名，例如 Jiay">
-      <input id="notice" type="text" list="noticeOptions" value="思木云枢" placeholder="通知渠道，如 思木云枢">
-      <datalist id="noticeOptions">
-        <option value="思木云枢"></option>
-        <option value="企业微信"></option>
-      </datalist>
-      <button id="start" onclick="start()">开始登录</button>
-      <button class="ghost" onclick="reset()">重置</button>
-    </div>
+<div class="shell">
+  <header>
+    <div class="brand">WorkBuddy<span>/</span><b>Credential</b></div>
     <div class="status"><span id="dot" class="dot"></span><span id="stateText">未开始</span></div>
-    <pre class="log" id="log"></pre>
-  </div>
+  </header>
 
-  <div class="card" id="chooser" style="display:none">
-    <h2>登录方式</h2>
-    <div class="row">
-      <button onclick="pickMode('qr')">微信扫码</button>
-      <button class="ghost" onclick="pickMode('phone')">手机号登录</button>
-    </div>
-    <div class="meta">点按钮后才会去加载对应的登录方式，没选之前后台不渲染任何登录页。</div>
-  </div>
-
-  <div class="grid">
-    <div class="card" id="qrCard" style="display:none">
-      <h2>微信扫码</h2>
-      <div class="qr"><img id="qr" alt="" style="display:none"><span id="qrTip" class="meta">未开始</span></div>
-      <div class="row" style="margin-top:12px"><button class="ghost" onclick="reloadQr()">刷新二维码</button></div>
-    </div>
-
-    <div class="card" id="phoneCard" style="display:none">
-      <h2>手机号登录</h2>
-      <div class="row"><input id="phone" type="text" placeholder="手机号"></div>
-      <div class="row" style="margin-top:10px">
-        <button class="ghost" onclick="getCode()">获取验证码</button>
-        <input id="code" type="text" placeholder="验证码">
+  <section class="block">
+    <div class="block-head"><span class="num">01</span><h2>账号</h2></div>
+    <div class="fields">
+      <label>账号名
+        <input id="name" type="text" placeholder="Jiay" autocomplete="off">
+      </label>
+      <label>通知渠道
+        <div class="combo">
+          <input id="notice" type="text" value="思木云枢" autocomplete="off" spellcheck="false">
+          <button class="chev" type="button" onclick="toggleMenu(event)">▾</button>
+          <ul id="noticeMenu" class="menu">
+            <li onclick="pickNotice('思木云枢')">思木云枢</li>
+            <li onclick="pickNotice('企业微信')">企业微信</li>
+          </ul>
+        </div>
+      </label>
+      <div class="actions">
+        <button id="start" onclick="start()">开始登录</button>
+        <button class="ghost" onclick="reset()">重置</button>
       </div>
-      <div class="row" style="margin-top:10px"><button onclick="loginPhone()">登录</button></div>
-      <div class="meta">会先切到登录页的手机号模式；如果出现滑块验证，页面上会提示，需要改用镜像模式。</div>
     </div>
-  </div>
+  </section>
 
-  <div class="card result" id="result">
+  <section class="block">
+    <div class="block-head"><span class="num">02</span><h2>登录</h2></div>
+    <div class="idle" id="idleHint">
+      <p class="idle-title">等待开始</p>
+      <ol>
+        <li>填入账号名，通知渠道可下拉选择或直接输入</li>
+        <li>点「开始登录」，再选微信扫码或手机号</li>
+        <li>登录成功后凭据出现在下方，复制粘到 Secrets</li>
+      </ol>
+    </div>
+
+    <div class="modes" id="chooser">
+      <button id="modeQr" class="mode" onclick="pickMode('qr')">微信扫码</button>
+      <button id="modePhone" class="mode ghost" onclick="pickMode('phone')">手机号</button>
+    </div>
+
+    <div class="stage" id="qrCard">
+      <img id="qr" alt="微信登录二维码">
+      <div class="stage-side">
+        <p id="qrTip">二维码加载中…</p>
+        <button class="ghost" onclick="reloadQr()">刷新二维码</button>
+      </div>
+    </div>
+
+    <div class="stage" id="phoneCard">
+      <label>手机号<input id="phone" type="text" placeholder="13800000000" autocomplete="off"></label>
+      <div class="row">
+        <label>验证码<input id="code" type="text" placeholder="6 位数字" autocomplete="off"></label>
+        <button class="ghost" onclick="getCode()">获取验证码</button>
+        <button onclick="loginPhone()">登录</button>
+      </div>
+      <p class="warn">出现滑块验证时，面板无法代答，需要改用扫码。</p>
+    </div>
+  </section>
+
+  <section class="block" id="logBlock">
+    <div class="block-head"><span class="num">03</span><h2>日志</h2></div>
+    <pre id="log"></pre>
+  </section>
+
+  <section class="block result" id="result">
+    <div class="block-head"><span class="num">04</span><h2>凭据</h2></div>
+    <div id="meta"></div>
+    <textarea id="line" readonly></textarea>
     <div class="row">
       <button onclick="copyLine()">复制 JSON</button>
       <button class="ghost" onclick="saveLine()">保存到文件</button>
-      <span class="meta" id="saveMsg"></span>
+      <span id="saveMsg" style="font-family:var(--mono);font-size:11.5px;color:var(--dim);"></span>
     </div>
-    <div class="meta" id="meta"></div>
-    <textarea id="line" readonly></textarea>
-    <div class="hint">框里就是 Secrets 的值，直接粘；凭据等同登录态，别截图外传。</div>
-  </div>
+    <p class="warn">凭据等同账号登录态，不要截图外传；cookie 与 user_agent 必须成对使用。</p>
+  </section>
 </div>
 
 <script>
@@ -152,26 +268,44 @@ function post(url, body) {
   return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
 }
 
+function toggleMenu(ev) {
+  ev.stopPropagation();
+  $('noticeMenu').classList.toggle('open');
+}
+
+function pickNotice(name) {
+  $('notice').value = name;
+  $('noticeMenu').classList.remove('open');
+}
+
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest('.combo')) $('noticeMenu').classList.remove('open');
+});
+$('notice').addEventListener('focus', () => $('noticeMenu').classList.add('open'));
+
+const saved = JSON.parse(localStorage.getItem('wb-panel') || '{}');
+if (saved.name) $('name').value = saved.name;
+if (saved.notice) $('notice').value = saved.notice;
+
 async function start() {
   const name = $('name').value.trim();
   if (!name) { $('name').focus(); return; }
+  localStorage.setItem('wb-panel', JSON.stringify({name, notice: $('notice').value.trim()}));
   $('start').disabled = true;
   $('result').classList.remove('show');
   lastQr = '';
-  const notice = $('notice').value.trim();
-  const r = await post('/api/start', {name, notice});
+  const r = await post('/api/start', {name, notice: $('notice').value.trim()});
   if (!r.ok) {
     const err = await r.json();
     setState('error', err.error || '启动失败');
     $('start').disabled = false;
     return;
   }
-  setState('running', '正在打开登录页…');
+  setState('running', '请选择登录方式');
   poll();
 }
 
 function pickMode(mode) { post('/api/mode', {mode}); }
-
 function reloadQr() { post('/api/reload_qr', {}); }
 
 function getCode() {
@@ -193,24 +327,27 @@ async function poll() {
 
   $('log').textContent = (s.log || []).join('\\n');
   $('log').scrollTop = $('log').scrollHeight;
+  $('logBlock').style.display = (s.state === 'idle') ? 'none' : 'block';
 
-  $('chooser').style.display = s.state === 'running' ? 'block' : 'none';
-  $('qrCard').style.display = s.mode === 'qr' ? 'block' : 'none';
-  $('phoneCard').style.display = s.mode === 'phone' ? 'block' : 'none';
+  $('chooser').style.display = s.state === 'running' ? 'flex' : 'none';
+  $('idleHint').style.display = s.state === 'running' ? 'none' : 'block';
+  $('modeQr').className = s.mode === 'qr' ? 'mode' : 'mode ghost';
+  $('modePhone').className = s.mode === 'phone' ? 'mode' : 'mode ghost';
+  $('qrCard').style.display = s.mode === 'qr' ? 'grid' : 'none';
+  $('phoneCard').style.display = s.mode === 'phone' ? 'flex' : 'none';
 
   if (s.qr && s.qr !== lastQr) {
     lastQr = s.qr;
     $('qr').src = s.qr;
     $('qr').style.display = 'block';
-    $('qrTip').style.display = 'none';
+    $('qrTip').textContent = '用微信扫描二维码，或切到手机号登录';
   } else if (!s.qr) {
     $('qr').style.display = 'none';
-    $('qrTip').style.display = 'block';
-    $('qrTip').textContent = s.state === 'running' ? '二维码加载中…' : '未开始';
+    $('qrTip').textContent = s.mode === 'qr' ? '二维码加载中…' : '未选择登录方式';
   }
 
   if (s.state === 'running') {
-    setState('running', s.mode ? (s.mode === 'qr' ? '请用微信扫码' : '请输入手机号登录') : '请选择登录方式');
+    setState('running', s.mode ? (s.mode === 'qr' ? '等待扫码' : '等待验证码') : '请选择登录方式');
     timer = setTimeout(poll, 1000);
   } else if (s.state === 'done') {
     setState('done', '已获取凭据');
@@ -218,8 +355,8 @@ async function poll() {
     if (s.result) {
       $('line').value = s.result.json;
       window.__varName = s.result.var_name;
-      $('meta').textContent = '变量名 ' + s.result.var_name + '（今日已签到=' +
-        s.result.checked_in + '，连续 ' + s.result.streak + ' 天）';
+      $('meta').textContent = '变量名 ' + s.result.var_name +
+        ' · 今日已签到=' + s.result.checked_in + ' · 连续 ' + s.result.streak + ' 天';
       $('result').classList.add('show');
     }
   } else if (s.state === 'error') {
@@ -240,25 +377,27 @@ async function copyLine() {
 async function saveLine() {
   const r = await post('/api/save', {line: $('line').value, var_name: window.__varName || ''});
   const data = await r.json();
-  $('saveMsg').textContent = data.ok ? '已写入 ' + data.path : (data.error || '保存失败');
+  $('saveMsg').textContent = data.ok ? '已写入 workbuddy_web_users.txt' : (data.error || '保存失败');
 }
 
 function reset() {
   clearTimeout(timer);
   lastQr = '';
   $('qr').style.display = 'none';
-  $('qrTip').style.display = 'block';
-  $('qrTip').textContent = '未开始';
+  $('qrTip').textContent = '未选择登录方式';
   $('chooser').style.display = 'none';
+  $('idleHint').style.display = 'block';
   $('qrCard').style.display = 'none';
   $('phoneCard').style.display = 'none';
   $('log').textContent = '';
+  $('logBlock').style.display = 'none';
   $('result').classList.remove('show');
   $('start').disabled = false;
   $('saveMsg').textContent = '';
   setState('', '未开始');
 }
 
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
 poll();
 </script>
 </body>
