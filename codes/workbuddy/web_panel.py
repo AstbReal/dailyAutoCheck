@@ -230,10 +230,10 @@ PANEL_HTML = """<!DOCTYPE html>
       <label>手机号<input id="phone" type="text" placeholder="13800000000" autocomplete="off"></label>
       <div class="row">
         <label>验证码<input id="code" type="text" placeholder="6 位数字" autocomplete="off"></label>
-        <button class="ghost" onclick="getCode()">获取验证码</button>
+        <button id="codeBtn" class="ghost" onclick="getCode()">获取验证码</button>
         <button onclick="loginPhone()">登录</button>
       </div>
-      <p class="warn">出现滑块验证时，面板无法代答，需要改用扫码。</p>
+      <p class="warn" id="phoneMsg">出现滑块验证时，面板无法代答，需要改用扫码。</p>
     </div>
   </section>
 
@@ -308,10 +308,38 @@ async function start() {
 function pickMode(mode) { post('/api/mode', {mode}); }
 function reloadQr() { post('/api/reload_qr', {}); }
 
+let codeTimer = null, codeLeft = 0;
+
+function startCooldown(seconds) {
+  const btn = $('codeBtn');
+  codeLeft = seconds;
+  btn.disabled = true;
+  btn.textContent = '重新获取 ' + codeLeft + 's';
+  clearInterval(codeTimer);
+  codeTimer = setInterval(() => {
+    codeLeft -= 1;
+    if (codeLeft <= 0) {
+      clearInterval(codeTimer);
+      codeLeft = 0;
+      btn.disabled = false;
+      btn.textContent = '获取验证码';
+    } else {
+      btn.textContent = '重新获取 ' + codeLeft + 's';
+    }
+  }, 1000);
+}
+
 function getCode() {
+  if (codeLeft > 0) return;
   const phone = $('phone').value.trim();
-  if (!phone) { $('phone').focus(); return; }
+  if (!/^1\\d{10}$/.test(phone)) {
+    $('phoneMsg').textContent = '手机号格式不对，需要 11 位';
+    $('phone').focus();
+    return;
+  }
+  $('phoneMsg').textContent = '';
   post('/api/phone_code', {phone});
+  startCooldown(60);
 }
 
 function loginPhone() {
@@ -381,6 +409,14 @@ async function saveLine() {
 }
 
 function reset() {
+  post('/api/reset', {}).then(async (r) => {
+    const data = await r.json();
+    if (data.ok) setState('', data.deleted ? '已重置，本地文件已删除' : '已重置');
+  });
+  clearInterval(codeTimer);
+  codeLeft = 0;
+  $('codeBtn').disabled = false;
+  $('codeBtn').textContent = '获取验证码';
   clearTimeout(timer);
   lastQr = '';
   $('qr').style.display = 'none';
@@ -412,6 +448,7 @@ STATE = {
     "qr": "",
     "mode": "",
     "commands": [],
+    "run_id": 0,
 }
 LOCK = threading.Lock()
 
@@ -514,7 +551,7 @@ def finalize(name: str, notice: str, cookies: list[dict], user_agent: str) -> No
         })
 
 
-def worker(name: str, notice: str, timeout: int) -> None:
+def worker(name: str, notice: str, timeout: int, run_id: int) -> None:
     profile_dir = os.path.abspath(os.path.join(PROFILE_ROOT, var_suffix(name)))
     os.makedirs(profile_dir, exist_ok=True)
     add_log(f"浏览器 profile: {profile_dir}")
@@ -534,6 +571,10 @@ def worker(name: str, notice: str, timeout: int) -> None:
             deadline = time.time() + timeout
             last_qr = 0.0
             while time.time() < deadline:
+                with LOCK:
+                    if STATE["run_id"] != run_id or STATE["state"] != "running":
+                        context.close()
+                        return
                 for cmd in take_commands():
                     if cmd.get("type") == "mode":
                         new_mode = cmd.get("mode")
@@ -567,9 +608,15 @@ def worker(name: str, notice: str, timeout: int) -> None:
                 time.sleep(POLL_INTERVAL)
             context.close()
     except Exception as exc:
-        fail(f"浏览器异常: {type(exc).__name__}: {exc}")
+        with LOCK:
+            cancelled = STATE["run_id"] != run_id
+        if not cancelled:
+            fail(f"浏览器异常: {type(exc).__name__}: {exc}")
         return
-    fail("登录超时，未拿到有效凭据")
+    with LOCK:
+        cancelled = STATE["run_id"] != run_id or STATE["state"] != "running"
+    if not cancelled:
+        fail("登录超时，未拿到有效凭据")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -641,7 +688,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "已有登录进行中"}, 409)
                     return
                 STATE.update(state="running", message="", log=[], result=None, qr="", mode="", commands=[])
-            threading.Thread(target=worker, args=(name, data.get("notice") or "", DEFAULT_TIMEOUT), daemon=True).start()
+                run_id = STATE["run_id"] + 1
+                STATE["run_id"] = run_id
+            threading.Thread(target=worker, args=(name, data.get("notice") or "", DEFAULT_TIMEOUT, run_id), daemon=True).start()
             self.send_json({"ok": True})
             return
 
@@ -676,6 +725,22 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/reload_qr":
             self.queue({"type": "reload_qr"})
             self.send_json({"ok": True})
+            return
+
+        if self.path == "/api/reset":
+            with LOCK:
+                STATE.update(state="idle", message="", log=[], result=None, qr="", mode="",
+                             commands=[], run_id=STATE["run_id"] + 1)
+            path = os.path.abspath(DEFAULT_OUTPUT)
+            deleted = False
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+                    deleted = True
+            except OSError as exc:
+                self.send_json({"error": f"删除文件失败: {exc}"}, 500)
+                return
+            self.send_json({"ok": True, "deleted": deleted, "path": path})
             return
 
         if self.path == "/api/save":
