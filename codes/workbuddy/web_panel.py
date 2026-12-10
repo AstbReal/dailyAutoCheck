@@ -95,14 +95,23 @@ PANEL_HTML = """<!DOCTYPE html>
     <pre class="log" id="log"></pre>
   </div>
 
+  <div class="card" id="chooser" style="display:none">
+    <h2>登录方式</h2>
+    <div class="row">
+      <button onclick="pickMode('qr')">微信扫码</button>
+      <button class="ghost" onclick="pickMode('phone')">手机号登录</button>
+    </div>
+    <div class="meta">点按钮后才会去加载对应的登录方式，没选之前后台不渲染任何登录页。</div>
+  </div>
+
   <div class="grid">
-    <div class="card">
+    <div class="card" id="qrCard" style="display:none">
       <h2>微信扫码</h2>
       <div class="qr"><img id="qr" alt="" style="display:none"><span id="qrTip" class="meta">未开始</span></div>
       <div class="row" style="margin-top:12px"><button class="ghost" onclick="reloadQr()">刷新二维码</button></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="phoneCard" style="display:none">
       <h2>手机号登录</h2>
       <div class="row"><input id="phone" type="text" placeholder="手机号"></div>
       <div class="row" style="margin-top:10px">
@@ -157,6 +166,8 @@ async function start() {
   poll();
 }
 
+function pickMode(mode) { post('/api/mode', {mode}); }
+
 function reloadQr() { post('/api/reload_qr', {}); }
 
 function getCode() {
@@ -179,6 +190,10 @@ async function poll() {
   $('log').textContent = (s.log || []).join('\\n');
   $('log').scrollTop = $('log').scrollHeight;
 
+  $('chooser').style.display = s.state === 'running' ? 'block' : 'none';
+  $('qrCard').style.display = s.mode === 'qr' ? 'block' : 'none';
+  $('phoneCard').style.display = s.mode === 'phone' ? 'block' : 'none';
+
   if (s.qr && s.qr !== lastQr) {
     lastQr = s.qr;
     $('qr').src = s.qr;
@@ -191,7 +206,7 @@ async function poll() {
   }
 
   if (s.state === 'running') {
-    setState('running', '可扫码，或输入手机号登录');
+    setState('running', s.mode ? (s.mode === 'qr' ? '请用微信扫码' : '请输入手机号登录') : '请选择登录方式');
     timer = setTimeout(poll, 1000);
   } else if (s.state === 'done') {
     setState('done', '已获取凭据');
@@ -230,6 +245,9 @@ function reset() {
   $('qr').style.display = 'none';
   $('qrTip').style.display = 'block';
   $('qrTip').textContent = '未开始';
+  $('chooser').style.display = 'none';
+  $('qrCard').style.display = 'none';
+  $('phoneCard').style.display = 'none';
   $('log').textContent = '';
   $('result').classList.remove('show');
   $('start').disabled = false;
@@ -249,6 +267,7 @@ STATE = {
     "log": [],
     "result": None,
     "qr": "",
+    "mode": "",
     "commands": [],
 }
 LOCK = threading.Lock()
@@ -296,25 +315,27 @@ def push_qr(page) -> None:
             STATE["qr"] = data
 
 
-def apply_command(page_phone, page_qr, cmd: dict) -> None:
+def apply_command(page, cmd: dict) -> None:
+    if page is None:
+        return
     kind = cmd.get("type")
     try:
         if kind == "phone_code":
-            page_phone.fill("input[placeholder='请输入手机号']", str(cmd.get("phone") or ""))
-            page_phone.click("button:has-text('获取验证码')")
+            page.fill("input[placeholder='请输入手机号']", str(cmd.get("phone") or ""))
+            page.click("button:has-text('获取验证码')")
             add_log("已提交手机号，等待验证码")
         elif kind == "phone_login":
-            page_phone.fill("input[placeholder='请输入验证码']", str(cmd.get("code") or ""))
-            box = page_phone.locator("input[type=checkbox]").first
+            page.fill("input[placeholder='请输入验证码']", str(cmd.get("code") or ""))
+            box = page.locator("input[type=checkbox]").first
             try:
                 if not box.is_checked():
                     box.check(force=True)
             except Exception:
                 pass
-            page_phone.click("button:has-text('登录')")
+            page.click("button:has-text('登录')")
             add_log("已提交验证码")
         elif kind == "reload_qr":
-            page_qr.reload(wait_until="domcontentloaded")
+            page.reload(wait_until="domcontentloaded")
             with LOCK:
                 STATE["qr"] = ""
     except PlaywrightError as exc:
@@ -365,31 +386,41 @@ def worker(name: str, notice: str, timeout: int) -> None:
                 viewport=VIEWPORT,
                 user_agent=BROWSER_UA,
             )
-            page_qr = context.pages[0] if context.pages else context.new_page()
-            page_qr.goto(CONSOLE_URL, wait_until="domcontentloaded", timeout=60000)
-
-            page_phone = context.new_page()
-            page_phone.goto(CONSOLE_URL, wait_until="domcontentloaded", timeout=60000)
-            try:
-                page_phone.click(".wb-login-v3-methods__item.is-phone", timeout=20000)
-            except PlaywrightError:
-                add_log("切换到手机号模式失败，仍可扫码登录")
-
+            page = None
+            mode = ""
             deadline = time.time() + timeout
             last_qr = 0.0
             while time.time() < deadline:
                 for cmd in take_commands():
-                    apply_command(page_phone, page_qr, cmd)
-                if login_ready(page_qr) or login_ready(page_phone):
+                    if cmd.get("type") == "mode":
+                        new_mode = cmd.get("mode")
+                        if new_mode not in ("qr", "phone"):
+                            continue
+                        try:
+                            if page is None:
+                                page = context.new_page()
+                            page.goto(CONSOLE_URL, wait_until="domcontentloaded", timeout=60000)
+                            if new_mode == "phone":
+                                page.click(".wb-login-v3-methods__item.is-phone", timeout=20000)
+                            mode = new_mode
+                            with LOCK:
+                                STATE.update(mode=mode, qr="")
+                            add_log("微信扫码登录" if mode == "qr" else "手机号登录")
+                        except PlaywrightError as exc:
+                            add_log(f"切换登录方式失败: {str(exc)[:120]}")
+                        continue
+                    apply_command(page, cmd)
+
+                if page is not None and login_ready(page):
                     cookies = context.cookies()
-                    user_agent = page_qr.evaluate("navigator.userAgent")
+                    user_agent = page.evaluate("navigator.userAgent")
                     context.close()
                     add_log("登录成功，正在校验 Cookie")
                     finalize(name, notice, cookies, user_agent)
                     return
-                if time.time() - last_qr > QR_INTERVAL:
+                if mode == "qr" and page is not None and time.time() - last_qr > QR_INTERVAL:
                     last_qr = time.time()
-                    push_qr(page_qr)
+                    push_qr(page)
                 time.sleep(POLL_INTERVAL)
             context.close()
     except Exception as exc:
@@ -437,6 +468,7 @@ class Handler(BaseHTTPRequestHandler):
                     "message": STATE["message"],
                     "log": list(STATE["log"]),
                     "qr": STATE["qr"],
+                    "mode": STATE["mode"],
                     "result": None if STATE["result"] is None else {
                         "name": STATE["result"]["name"],
                         "var_name": STATE["result"]["var_name"],
@@ -465,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
                 if STATE["state"] == "running":
                     self.send_json({"error": "已有登录进行中"}, 409)
                     return
-                STATE.update(state="running", message="", log=[], result=None, qr="", commands=[])
+                STATE.update(state="running", message="", log=[], result=None, qr="", mode="", commands=[])
             threading.Thread(target=worker, args=(name, data.get("notice") or "", DEFAULT_TIMEOUT), daemon=True).start()
             self.send_json({"ok": True})
             return
@@ -485,6 +517,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "缺少验证码"}, 400)
                 return
             self.queue({"type": "phone_login", "code": data.get("code")})
+            self.send_json({"ok": True})
+            return
+
+        if self.path == "/api/mode":
+            data = self.read_json()
+            mode = (data.get("mode") or "").strip()
+            if mode not in ("qr", "phone"):
+                self.send_json({"error": "不支持的登录方式"}, 400)
+                return
+            self.queue({"type": "mode", "mode": mode})
             self.send_json({"ok": True})
             return
 
