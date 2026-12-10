@@ -5,6 +5,7 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import threading
 import time
 import webbrowser
@@ -411,7 +412,12 @@ async function saveLine() {
 function reset() {
   post('/api/reset', {}).then(async (r) => {
     const data = await r.json();
-    if (data.ok) setState('', data.deleted ? '已重置，本地文件已删除' : '已重置');
+    if (data.ok) {
+      const parts = [];
+      if (data.deleted) parts.push('凭据文件');
+      if (data.profile) parts.push('浏览器 profile');
+      setState('', parts.length ? '已重置，删除 ' + parts.join(' + ') : '已重置');
+    }
   });
   clearInterval(codeTimer);
   codeLeft = 0;
@@ -442,6 +448,7 @@ poll();
 
 STATE = {
     "state": "idle",
+    "name": "",
     "message": "",
     "log": [],
     "result": None,
@@ -465,6 +472,25 @@ def add_log(message: str) -> None:
 def fail(message: str) -> None:
     with LOCK:
         STATE.update(state="error", message=message, qr="")
+
+
+def remove_path(path: str, attempts: int = 12, delay: float = 0.4) -> bool:
+    if not path:
+        return True
+    for _ in range(attempts):
+        if not os.path.exists(path):
+            return True
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        if not os.path.exists(path):
+            return True
+        time.sleep(delay)
+    return not os.path.exists(path)
 
 
 def take_commands() -> list[dict]:
@@ -687,7 +713,8 @@ class Handler(BaseHTTPRequestHandler):
                 if STATE["state"] == "running":
                     self.send_json({"error": "已有登录进行中"}, 409)
                     return
-                STATE.update(state="running", message="", log=[], result=None, qr="", mode="", commands=[])
+                STATE.update(state="running", name=name, message="", log=[], result=None,
+                             qr="", mode="", commands=[])
                 run_id = STATE["run_id"] + 1
                 STATE["run_id"] = run_id
             threading.Thread(target=worker, args=(name, data.get("notice") or "", DEFAULT_TIMEOUT, run_id), daemon=True).start()
@@ -729,18 +756,23 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/api/reset":
             with LOCK:
+                name = STATE.get("name") or ""
                 STATE.update(state="idle", message="", log=[], result=None, qr="", mode="",
                              commands=[], run_id=STATE["run_id"] + 1)
-            path = os.path.abspath(DEFAULT_OUTPUT)
-            deleted = False
-            try:
-                if os.path.exists(path):
-                    os.remove(path)
-                    deleted = True
-            except OSError as exc:
-                self.send_json({"error": f"删除文件失败: {exc}"}, 500)
-                return
-            self.send_json({"ok": True, "deleted": deleted, "path": path})
+            time.sleep(0.6)
+            file_path = os.path.abspath(DEFAULT_OUTPUT)
+            deleted_file = remove_path(file_path)
+            profile_dir = ""
+            if name:
+                profile_dir = os.path.abspath(os.path.join(PROFILE_ROOT, var_suffix(name)))
+            deleted_profile = remove_path(profile_dir) if profile_dir else True
+            self.send_json({
+                "ok": True,
+                "deleted": deleted_file,
+                "profile": deleted_profile,
+                "file_path": file_path,
+                "profile_path": profile_dir,
+            })
             return
 
         if self.path == "/api/save":
