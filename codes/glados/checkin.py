@@ -68,7 +68,7 @@ class BrowserSession:
 
 
 class Checkin:
-    BASE_URL = "https://glados.vip"
+    BASE_URL = "https://www.glados.vip"
     CHECKIN_URL = BASE_URL + "/api/user/checkin"
     CHALLENGE_URL = BASE_URL + "/api/user/checkin/challenge"
     STATUS_URL = BASE_URL + "/api/user/status"
@@ -77,9 +77,9 @@ class Checkin:
     EXCHANGE_ACCEPT = "application/json, text/plain, */*"
     EXCHANGE_RETRIES = 3
     EXCHANGE_RETRY_DELAY = 3
-    COOKIE_DOMAIN = "glados.vip"
+    COOKIE_DOMAIN = "www.glados.vip"
 
-    CHECKIN_TOKEN = "glados.vip"
+    CHECKIN_TOKEN = "www.glados.vip"
 
     # 2026-11 起的签到协议：先 GET challenge 领取 nonce（TTL 约 5 分钟），
     # 本地计算 proof = sha256("{nonce}.glados-observe-v1")，与网页端一致停 2.5 秒再提交；
@@ -89,6 +89,7 @@ class Checkin:
     CHALLENGE_SUFFIX = "glados-observe-v1"
     CHALLENGE_DELAY = 2.5
     CHECKIN_ACCEPT = "application/json, text/plain, */*"
+    CHECKIN_CONTENT_TYPE = "application/json;charset=UTF-8"
 
     SUCCESS_CODES = (0, 1)
     CODE_COOKIE_INVALID = -2
@@ -169,7 +170,8 @@ class Checkin:
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = browsers_path
         return BrowserSession(self, cookie_string)
 
-    def request_json(self, session, url, method="GET", body=None, accept=None):
+    def request_json(self, session, url, method="GET", body=None, accept=None,
+                     content_type=None):
         init = {
             "method": method,
             "credentials": "include",
@@ -177,8 +179,10 @@ class Checkin:
         if accept:
             init["headers"] = {"accept": accept}
         if body is not None:
-            init.setdefault("headers", {})["content-type"] = "application/json"
-            init["body"] = body if isinstance(body, str) else json.dumps(body)
+            init.setdefault("headers", {})[
+                "content-type"] = content_type or "application/json"
+            init["body"] = body if isinstance(body, str) else json.dumps(
+                body, separators=(",", ":"))
 
         result = session.fetch(url, init)
         if not result.get("ok"):
@@ -213,7 +217,8 @@ class Checkin:
 
         data = self.request_json(
             session, self.CHECKIN_URL, method="POST", body=body,
-            accept=self.CHECKIN_ACCEPT)
+            accept=self.CHECKIN_ACCEPT,
+            content_type=self.CHECKIN_CONTENT_TYPE)
         return data.get("code"), data.get("message", "")
 
     @classmethod
