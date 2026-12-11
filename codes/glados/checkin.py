@@ -85,8 +85,10 @@ class Checkin:
     # 本地计算 proof = sha256("{nonce}.glados-observe-v1")，与网页端一致停 2.5 秒再提交；
     # 不带 nonce/proof 的旧协议仍会被接受，但按降级给分（11-04 起实测每天只有 1 分）。
     # 算法已用浏览器抓包的 nonce/proof 对交叉验证（2026-11-17）。
+    # 2026-12-12：tsState 是必带字段（真实前端恒为 "off"/"ok"），缺失会被判 bot（code=6，扣 1 分）。
     CHALLENGE_SUFFIX = "glados-observe-v1"
     CHALLENGE_DELAY = 2.5
+    CHECKIN_ACCEPT = "application/json, text/plain, */*"
 
     SUCCESS_CODES = (0, 1)
     CODE_COOKIE_INVALID = -2
@@ -95,6 +97,8 @@ class Checkin:
     # challenge 返回 turnstile sitekey 时，说明该出口 IP 被要求在真实浏览器里完成
     # Cloudflare Turnstile 人机验证（多见于机房 IP）。当前不做绕过，直接报错并跳过提交。
     CODE_TURNSTILE = 5
+    # 服务端自己的机器人判定（非 Cloudflare）：直接扣 1 分，绝不能重试
+    CODE_BOT = 6
     # 服务端临时态（如光缆数据未就绪）重试后仍未完成：本次未记账，需稍后重跑
     CODE_NOT_READY = -3
 
@@ -196,7 +200,11 @@ class Checkin:
                 time.sleep(self.CHALLENGE_DELAY)
                 proof = hashlib.sha256(
                     f"{nonce}.{self.CHALLENGE_SUFFIX}".encode()).hexdigest()
-                body.update({"nonce": nonce, "proof": proof})
+                body.update({
+                    "nonce": nonce,
+                    "proof": proof,
+                    "tsState": "off",
+                })
             else:
                 print(f"未取得 challenge（code={challenge.get('code')}），"
                       f"按旧协议提交，可能只获得 1 积分")
@@ -204,7 +212,8 @@ class Checkin:
             print(f"获取 challenge 失败（{e}），按旧协议提交，可能只获得 1 积分")
 
         data = self.request_json(
-            session, self.CHECKIN_URL, method="POST", body=body)
+            session, self.CHECKIN_URL, method="POST", body=body,
+            accept=self.CHECKIN_ACCEPT)
         return data.get("code"), data.get("message", "")
 
     @classmethod

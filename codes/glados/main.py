@@ -14,6 +14,7 @@ FAIL_HINTS = {
     Checkin.CODE_AUTOMATED: "被 GLaDOS 判定为自动化请求",
     Checkin.CODE_REQUEST_ERROR: "请求异常，请查看日志",
     Checkin.CODE_TURNSTILE: "触发 Cloudflare Turnstile 人机验证（多见于机房 IP）",
+    Checkin.CODE_BOT: "被服务端判定为机器人签到并扣 1 分，勿重试；改用住宅 IP 或真实浏览器",
     Checkin.CODE_NOT_READY: "服务端数据未就绪，本次未记账，稍后重跑即可",
 }
 
