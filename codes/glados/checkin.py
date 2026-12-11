@@ -95,6 +95,16 @@ class Checkin:
     # challenge 返回 turnstile sitekey 时，说明该出口 IP 被要求在真实浏览器里完成
     # Cloudflare Turnstile 人机验证（多见于机房 IP）。当前不做绕过，直接报错并跳过提交。
     CODE_TURNSTILE = 5
+    # 服务端临时态（如光缆数据未就绪）重试后仍未完成：本次未记账，需稍后重跑
+    CODE_NOT_READY = -3
+
+    # 2026-12-11 实测：签到返回 code=0 但 message 为
+    # "Submarine cable data not ready. Please try again in a moment."，
+    # 当天积分未增加、签到历史无记录——必须按 message 判定为未完成。
+    # 官方口径是稍后重试，这里只补一次，避免高频请求触发风控。
+    TRANSIENT_MARKERS = ("Submarine cable data not ready", "Please try again in a moment")
+    SERVICE_RETRIES = 2
+    SERVICE_RETRY_DELAY = 60
 
     CHALLENGE_TIMEOUT = 240
     NAV_TIMEOUT = 30000
@@ -171,7 +181,8 @@ class Checkin:
             raise RuntimeError(f"请求 {url} 失败：{result.get('error')}")
         return result["data"]
 
-    def get_checkin(self, session):
+    def _submit_checkin(self, session):
+        """走一次完整的 challenge → proof → POST 签到，返回 (code, message)。"""
         body = {"token": self.CHECKIN_TOKEN}
 
         try:
@@ -195,6 +206,30 @@ class Checkin:
         data = self.request_json(
             session, self.CHECKIN_URL, method="POST", body=body)
         return data.get("code"), data.get("message", "")
+
+    @classmethod
+    def is_transient(cls, message):
+        """服务端临时态判断：光缆(IQI)数据未生成时签到无法结算，官方提示稍后重试。"""
+        text = (message or "").lower()
+        return any(marker.lower() in text for marker in cls.TRANSIENT_MARKERS)
+
+    def get_checkin(self, session):
+        """签到入口。命中服务端临时态时最多重提一次，仍失败则明确返回未完成。
+
+        这类响应往往带 code=0，只看 code 会误判成成功（2026-12-11 实测：
+        返回 Submarine cable data not ready 后当天未记账、积分不变）。
+        """
+        code, message = None, ""
+        for attempt in range(1, self.SERVICE_RETRIES + 1):
+            code, message = self._submit_checkin(session)
+            if not self.is_transient(message):
+                return code, message
+            print(f"服务端未就绪（{message.strip()}），第 {attempt}/"
+                  f"{self.SERVICE_RETRIES} 次提交未记账")
+            if attempt < self.SERVICE_RETRIES:
+                time.sleep(self.SERVICE_RETRY_DELAY)
+
+        return self.CODE_NOT_READY, f"签到未完成，服务端数据未就绪：{message.strip()}"
 
     def get_status(self, session):
         status: dict = self.request_json(session, self.STATUS_URL)["data"]
