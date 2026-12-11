@@ -8,8 +8,10 @@ on:
   #pull_request:
   #   branches: [ main ]
 
-  schedule:
-    - cron: 0 18 * * * # 北京时间每天上午 10 点（UTC 02:00）
+  # 2026-12-12 停用：Actions 机房 IP 被 GLaDOS 判 bot（code=6，扣 1 分/次），
+  # GLaDOS 请改用住宅 IP 的机器运行（见 README「在家用 Docker 部署」）。
+  # schedule:
+  #   - cron: 0 18 * * * # 北京时间每天上午 10 点（UTC 02:00）
 
 jobs:
   build:

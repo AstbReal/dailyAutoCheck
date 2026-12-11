@@ -1,7 +1,16 @@
 # Daily Auto Check
 
 每天自动签到 GLaDOS 与 WorkBuddy，结果推送到你配置的通知渠道。两套签到相互独立，
-共用配置加载和通知体系，各自有独立的 GitHub Action。
+共用配置加载和通知体系。
+
+> ⚠️ **2026-12-12 起，GLaDOS 的 GitHub Action 已彻底失效。**
+> Actions 的出口是 Azure 机房 IP，服务端直接返回 `code=6 Bot check-in is not allowed (-1 point)`，
+> **每次失败扣 1 积分**。该判定只看出口 IP：同一套代码、同一份 cookie 在本机住宅 IP 上
+> 签到正常（`code=1`），在 Actions 上必挂，补任何请求字段都救不回来。
+>
+> **请保持 `daily_master.yml` 为 Disabled，不要手动重跑。** GLaDOS 改用住宅 IP 的机器运行
+> （本机、家里的小主机、Docker 均可，只要出口走宽带），见[在家用 Docker 部署](#在家用-docker-部署glados-推荐)。
+> WorkBuddy 不受影响，Action 可继续使用。
 
 ## 功能
 
@@ -44,9 +53,13 @@ codes/
 
 ## 快速开始
 
-1. Fork 本仓库，不需要改任何文件。
+**WorkBuddy** 可以走 GitHub Actions；**GLaDOS 不要**，机房 IP 必被判 bot（见上方警告）。
+
+1. Fork 本仓库。
 2. 在仓库 `Settings → Secrets and variables → Actions` 里创建变量（见下方「Secrets 配置」）。
-3. 到 Actions 页面手动触发一次，确认能跑通；之后按 workflow 里的 cron 每天自动执行。
+3. WorkBuddy：到 Actions 页面手动触发一次 `workbuddy-checkin`，确认能跑通，之后按 cron 自动执行。
+4. GLaDOS：在自己的机器上用仓库代码跑（见[在家用 Docker 部署](#在家用-docker-部署glados-推荐)），
+   不要启用 `daily-master`。
 
 ### 本地运行（可选）
 
@@ -55,6 +68,13 @@ pip install -r requirements.txt
 playwright install --with-deps chromium   # macOS 可省 --with-deps
 python -m codes.glados.main
 python -m codes.workbuddy.main
+```
+
+本机已装 Chrome、又不想下 playwright 浏览器时，可设 `PLAYWRIGHT_CHANNEL=chrome`
+直接复用系统 Chrome（版本与 UA 一致，适合本地调试）：
+
+```bash
+PLAYWRIGHT_CHANNEL=chrome python -m codes.glados.main
 ```
 
 ## Secrets 配置
@@ -124,12 +144,13 @@ python -m codes.workbuddy.web_login -n Andy --print
 
 ## 运行时间
 
-| 任务 | 默认时间（北京时间） | 修改位置 |
+| 任务 | 默认时间（北京时间） | 运行位置 |
 | --- | --- | --- |
-| GLaDOS 签到 | 每天 10:00 | [daily_master.yml](.github/workflows/daily_master.yml) |
-| WorkBuddy 签到 | 每天 10:00 | [workbuddy_checkin.yml](.github/workflows/workbuddy_checkin.yml) |
+| GLaDOS 签到 | 每天 10:00 | 住宅 IP 的机器（本机 / Docker / 面板），**不要用 Actions** |
+| WorkBuddy 签到 | 每天 10:00 | [workbuddy_checkin.yml](.github/workflows/workbuddy_checkin.yml)，支持手动触发 |
 
-两个 workflow 都支持在 Actions 页面手动触发（`workflow_dispatch`）。
+`workbuddy-checkin` 支持在 Actions 页面手动触发（`workflow_dispatch`）。
+`daily-master` 已停用，不要重新启用。
 
 ## 通知渠道
 
@@ -152,6 +173,60 @@ python -m codes.workbuddy.web_login -n Andy --print
 **WorkBuddy 请求返回 403 / code=10085？**
 网关同时校验 Cookie 和 User-Agent，两者必须成对使用。面板生成的凭据已经把 UA 一起存进去了，
 手动拼的时候别只复制 cookie。
+
+## 在家用 Docker 部署（GLaDOS 推荐）
+
+GLaDOS 只认住宅 IP。家里的机器出口就是宽带地址，容器默认 NAT 到宿主机，
+所以容器里看到的就是你家宽带 IP——正是签到能过的那个出口。
+
+先确认容器出口（必须和家里宽带 IP 一致；开了 Clash / sing-box 等代理的机器可能走代理出口）：
+
+```bash
+docker run --rm curlimages/curl -s https://api.ipify.org
+```
+
+最小 Dockerfile：
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt \
+ && playwright install --with-deps chromium
+COPY . .
+ENV TZ=Asia/Shanghai
+CMD ["python", "-m", "codes.glados.main"]
+```
+
+构建与单次运行：
+
+```bash
+docker build -t glados-checkin .
+docker run --rm --env-file .env glados-checkin
+```
+
+`.env` 里放账号变量（JSON 格式与 Secrets 完全一致）：
+
+```
+GLADOS_USER_SULIVIA={"name":"Sulivia","cookies":"gld:sess=...; gld:sess.sig=..."}
+NOTICES={"企业微信":{"WECOM":{"TYPE":"text","SECRET":"...","ENTERPRISE_ID":"...","APP_ID":"..."}}}
+```
+
+宿主机定时（Linux/macOS cron，北京时间 10:00）：
+
+```
+0 10 * * * cd /path/to/repo && docker run --rm --env-file .env glados-checkin >> checkin.log 2>&1
+```
+
+Windows 用「任务计划程序」执行同样的 `docker run`，触发时间每天 10:00，
+并勾选「错过计划开始时间后尽快启动」。
+
+注意事项：
+
+- 容器内是 playwright 自带 chromium；`PLAYWRIGHT_CHANNEL=chrome` 只用于本机调试，容器里没有系统 Chrome，别设。
+- 签到返回 `code=-2`（没有权限）说明 cookie 过期，重新取一次更新 `.env` 即可。
+- 同一账号只跑一个实例，并发没有意义还可能触发风控。
+- Docker 只改变打包方式，出口 IP 不变，签到结果与本机直接跑一致。
 
 ## 部署到自建面板
 
