@@ -33,8 +33,11 @@ class BrowserSession:
 
         self.checkin = checkin
         self.playwright = sync_playwright().start()
-        self.browser = self.playwright.chromium.launch(
-            headless=True, args=list(checkin.LAUNCH_ARGS))
+        launch_options = {"headless": True, "args": list(checkin.LAUNCH_ARGS)}
+        channel = os.getenv(checkin.BROWSER_CHANNEL_ENV)
+        if channel:
+            launch_options["channel"] = channel
+        self.browser = self.playwright.chromium.launch(**launch_options)
 
         self.context = self.browser.new_context(
             user_agent=checkin.resolve_user_agent(self.browser),
@@ -90,6 +93,7 @@ class Checkin:
     CHALLENGE_DELAY = 2.5
     CHECKIN_ACCEPT = "application/json, text/plain, */*"
     CHECKIN_CONTENT_TYPE = "application/json;charset=UTF-8"
+    BROWSER_CHANNEL_ENV = "PLAYWRIGHT_CHANNEL"
 
     SUCCESS_CODES = (0, 1)
     CODE_COOKIE_INVALID = -2
@@ -162,12 +166,14 @@ class Checkin:
         return cls.UA_TEMPLATE.format(version=f"{major}.0.0.0")
 
     def open_session(self, cookie_string):
-        browsers_path = resolve_browsers_path()
-        if not browsers_path:
-            raise RuntimeError(
-                "未找到 playwright 浏览器目录，请先执行：pip install playwright "
-                "&& playwright install chromium")
-        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = browsers_path
+        if not os.getenv(self.BROWSER_CHANNEL_ENV):
+            browsers_path = resolve_browsers_path()
+            if not browsers_path:
+                raise RuntimeError(
+                    "未找到 playwright 浏览器目录，请先执行：pip install playwright "
+                    "&& playwright install chromium，或设置 "
+                    f"{self.BROWSER_CHANNEL_ENV}=chrome 复用系统 Chrome")
+            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = browsers_path
         return BrowserSession(self, cookie_string)
 
     def request_json(self, session, url, method="GET", body=None, accept=None,
