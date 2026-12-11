@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import shutil
@@ -15,26 +14,20 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from .web_login import (
-    DEFAULT_PREFIX,
-    build_line,
-    var_suffix,
     CONSOLE_URL,
     DEFAULT_OUTPUT,
+    DEFAULT_PREFIX,
     LOGIN_PROBE_JS,
     PROFILE_ROOT,
     append_line,
+    build_line,
     cookie_header,
+    var_suffix,
     verify,
 )
 
-VIEWPORT = {"width": 1180, "height": 820}
-POLL_INTERVAL = 0.8
-QR_INTERVAL = 2.5
 DEFAULT_TIMEOUT = 600
-BROWSER_UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
-)
+POLL_INTERVAL = 1.0
 
 PANEL_HTML = """<!DOCTYPE html>
 <html lang="zh-CN">
@@ -124,26 +117,12 @@ PANEL_HTML = """<!DOCTYPE html>
              font-size: 14px; color: var(--ink); cursor: pointer; }
   .menu li:hover { background: oklch(24% 0.012 255); color: var(--accent); }
 
-  .idle { border-left: 2px solid var(--accent); padding: 4px 0 4px 18px; margin-bottom: 8px; }
-  .idle-title { font-family: var(--mono); font-size: 12px; letter-spacing: .18em;
-                text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
-  .idle ol { margin: 0; padding-left: 18px; color: var(--dim); font-size: 13px; }
-  .idle li { margin: 4px 0; }
-
-  .modes { display: none; gap: 10px; margin-bottom: 18px; }
-  .mode { flex: 1 1 0; padding: 12px 18px; }
-
-  .stage { display: none; border: 1px solid var(--line); background: var(--panel); padding: 20px; gap: 22px; }
-  #qrCard { grid-template-columns: 208px 1fr; align-items: center; }
-  #qrCard #qr { width: 208px; height: 208px; background: #fff; padding: 8px; display: none; }
-  .stage-side { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
-  .stage-side p { margin: 0; color: var(--dim); font-size: 13px; }
-  #phoneCard { flex-direction: column; gap: 18px; align-items: stretch; }
-  #phoneCard label { flex: 0 0 auto; }
-  #phoneCard .row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
-  #phoneCard .row label { flex: 1 1 160px; }
-  #phoneCard .row button { align-self: flex-end; }
-  #phoneCard .row button { flex: 0 0 auto; }
+  .steps { border-left: 2px solid var(--accent); padding: 4px 0 4px 18px; }
+  .steps-title { font-family: var(--mono); font-size: 12px; letter-spacing: .18em;
+                 text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+  .steps ol { margin: 0; padding-left: 18px; color: var(--dim); font-size: 13px; }
+  .steps li { margin: 4px 0; }
+  .steps b { color: var(--ink); font-weight: 600; }
 
   pre#log {
     margin: 0; padding: 14px 16px; background: oklch(13% 0.008 255); border: 1px solid var(--line);
@@ -167,7 +146,6 @@ PANEL_HTML = """<!DOCTYPE html>
 
   @media (max-width: 640px) {
     .shell { padding: 30px 16px 70px; }
-    #qrCard { grid-template-columns: 1fr; justify-items: center; }
     .actions { width: 100%; }
     .actions button { flex: 1; }
   }
@@ -205,36 +183,13 @@ PANEL_HTML = """<!DOCTYPE html>
 
   <section class="block">
     <div class="block-head"><span class="num">02</span><h2>登录</h2></div>
-    <div class="idle" id="idleHint">
-      <p class="idle-title">等待开始</p>
+    <div class="steps">
+      <p class="steps-title">在独立窗口里登录</p>
       <ol>
-        <li>填入账号名，通知渠道可下拉选择或直接输入</li>
-        <li>点「开始登录」，再选微信扫码或手机号</li>
-        <li>登录成功后凭据出现在下方，复制粘到 Secrets</li>
+        <li>点「开始登录」，会弹出一个 <b>Chrome 窗口</b>，停在 WorkBuddy 登录页</li>
+        <li>在里面扫码，或点「手机号」用验证码登录；窗口<b>别关</b></li>
+        <li>登录成功后窗口自动关闭，凭据出现在下方</li>
       </ol>
-    </div>
-
-    <div class="modes" id="chooser">
-      <button id="modeQr" class="mode" onclick="pickMode('qr')">微信扫码</button>
-      <button id="modePhone" class="mode ghost" onclick="pickMode('phone')">手机号</button>
-    </div>
-
-    <div class="stage" id="qrCard">
-      <img id="qr" alt="微信登录二维码">
-      <div class="stage-side">
-        <p id="qrTip">二维码加载中…</p>
-        <button class="ghost" onclick="reloadQr()">刷新二维码</button>
-      </div>
-    </div>
-
-    <div class="stage" id="phoneCard">
-      <label>手机号<input id="phone" type="text" placeholder="13800000000" autocomplete="off"></label>
-      <div class="row">
-        <label>验证码<input id="code" type="text" placeholder="6 位数字" autocomplete="off"></label>
-        <button id="codeBtn" class="ghost" onclick="getCode()">获取验证码</button>
-        <button onclick="loginPhone()">登录</button>
-      </div>
-      <p class="warn" id="phoneMsg">出现滑块验证时，面板无法代答，需要改用扫码。</p>
     </div>
   </section>
 
@@ -258,7 +213,7 @@ PANEL_HTML = """<!DOCTYPE html>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let timer = null, lastQr = '';
+let timer = null;
 
 function setState(state, text) {
   $('dot').className = 'dot ' + state;
@@ -282,7 +237,6 @@ function pickNotice(name) {
 document.addEventListener('click', (ev) => {
   if (!ev.target.closest('.combo')) $('noticeMenu').classList.remove('open');
 });
-$('notice').addEventListener('focus', () => $('noticeMenu').classList.add('open'));
 
 const saved = JSON.parse(localStorage.getItem('wb-panel') || '{}');
 if (saved.name) $('name').value = saved.name;
@@ -294,7 +248,6 @@ async function start() {
   localStorage.setItem('wb-panel', JSON.stringify({name, notice: $('notice').value.trim()}));
   $('start').disabled = true;
   $('result').classList.remove('show');
-  lastQr = '';
   const r = await post('/api/start', {name, notice: $('notice').value.trim()});
   if (!r.ok) {
     const err = await r.json();
@@ -302,51 +255,8 @@ async function start() {
     $('start').disabled = false;
     return;
   }
-  setState('running', '请选择登录方式');
+  setState('running', '已弹出登录窗口');
   poll();
-}
-
-function pickMode(mode) { post('/api/mode', {mode}); }
-function reloadQr() { post('/api/reload_qr', {}); }
-
-let codeTimer = null, codeLeft = 0;
-
-function startCooldown(seconds) {
-  const btn = $('codeBtn');
-  codeLeft = seconds;
-  btn.disabled = true;
-  btn.textContent = '重新获取 ' + codeLeft + 's';
-  clearInterval(codeTimer);
-  codeTimer = setInterval(() => {
-    codeLeft -= 1;
-    if (codeLeft <= 0) {
-      clearInterval(codeTimer);
-      codeLeft = 0;
-      btn.disabled = false;
-      btn.textContent = '获取验证码';
-    } else {
-      btn.textContent = '重新获取 ' + codeLeft + 's';
-    }
-  }, 1000);
-}
-
-function getCode() {
-  if (codeLeft > 0) return;
-  const phone = $('phone').value.trim();
-  if (!/^1\\d{10}$/.test(phone)) {
-    $('phoneMsg').textContent = '手机号格式不对，需要 11 位';
-    $('phone').focus();
-    return;
-  }
-  $('phoneMsg').textContent = '';
-  post('/api/phone_code', {phone});
-  startCooldown(60);
-}
-
-function loginPhone() {
-  const code = $('code').value.trim();
-  if (!code) { $('code').focus(); return; }
-  post('/api/phone_login', {code});
 }
 
 async function poll() {
@@ -358,25 +268,8 @@ async function poll() {
   $('log').scrollTop = $('log').scrollHeight;
   $('logBlock').style.display = (s.state === 'idle') ? 'none' : 'block';
 
-  $('chooser').style.display = s.state === 'running' ? 'flex' : 'none';
-  $('idleHint').style.display = s.state === 'running' ? 'none' : 'block';
-  $('modeQr').className = s.mode === 'qr' ? 'mode' : 'mode ghost';
-  $('modePhone').className = s.mode === 'phone' ? 'mode' : 'mode ghost';
-  $('qrCard').style.display = s.mode === 'qr' ? 'grid' : 'none';
-  $('phoneCard').style.display = s.mode === 'phone' ? 'flex' : 'none';
-
-  if (s.qr && s.qr !== lastQr) {
-    lastQr = s.qr;
-    $('qr').src = s.qr;
-    $('qr').style.display = 'block';
-    $('qrTip').textContent = '用微信扫描二维码，或切到手机号登录';
-  } else if (!s.qr) {
-    $('qr').style.display = 'none';
-    $('qrTip').textContent = s.mode === 'qr' ? '二维码加载中…' : '未选择登录方式';
-  }
-
   if (s.state === 'running') {
-    setState('running', s.mode ? (s.mode === 'qr' ? '等待扫码' : '等待验证码') : '请选择登录方式');
+    setState('running', '等待窗口内登录');
     timer = setTimeout(poll, 1000);
   } else if (s.state === 'done') {
     setState('done', '已获取凭据');
@@ -419,24 +312,12 @@ function reset() {
       setState('', parts.length ? '已重置，删除 ' + parts.join(' + ') : '已重置');
     }
   });
-  clearInterval(codeTimer);
-  codeLeft = 0;
-  $('codeBtn').disabled = false;
-  $('codeBtn').textContent = '获取验证码';
   clearTimeout(timer);
-  lastQr = '';
-  $('qr').style.display = 'none';
-  $('qrTip').textContent = '未选择登录方式';
-  $('chooser').style.display = 'none';
-  $('idleHint').style.display = 'block';
-  $('qrCard').style.display = 'none';
-  $('phoneCard').style.display = 'none';
   $('log').textContent = '';
   $('logBlock').style.display = 'none';
   $('result').classList.remove('show');
   $('start').disabled = false;
   $('saveMsg').textContent = '';
-  setState('', '未开始');
 }
 
 $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
@@ -452,9 +333,6 @@ STATE = {
     "message": "",
     "log": [],
     "result": None,
-    "qr": "",
-    "mode": "",
-    "commands": [],
     "run_id": 0,
 }
 LOCK = threading.Lock()
@@ -471,7 +349,7 @@ def add_log(message: str) -> None:
 
 def fail(message: str) -> None:
     with LOCK:
-        STATE.update(state="error", message=message, qr="")
+        STATE.update(state="error", message=message)
 
 
 def remove_path(path: str, attempts: int = 12, delay: float = 0.4) -> bool:
@@ -493,59 +371,12 @@ def remove_path(path: str, attempts: int = 12, delay: float = 0.4) -> bool:
     return not os.path.exists(path)
 
 
-def take_commands() -> list[dict]:
-    with LOCK:
-        commands = list(STATE["commands"])
-        STATE["commands"].clear()
-    return commands
-
-
 def login_ready(page) -> bool:
     try:
         state = page.evaluate(LOGIN_PROBE_JS)
     except PlaywrightError:
         return False
     return state.get("status") == 200 and state.get("code") in (0, 10001)
-
-
-def push_qr(page) -> None:
-    try:
-        shot = page.locator(".wb-login-v3-qrcode").first.screenshot(timeout=5000)
-    except Exception:
-        return
-    if not shot or len(shot) < 4000:
-        return
-    data = "data:image/png;base64," + base64.b64encode(shot).decode()
-    with LOCK:
-        if STATE["state"] == "running":
-            STATE["qr"] = data
-
-
-def apply_command(page, cmd: dict) -> None:
-    if page is None:
-        return
-    kind = cmd.get("type")
-    try:
-        if kind == "phone_code":
-            page.fill("input[placeholder='请输入手机号']", str(cmd.get("phone") or ""))
-            page.click("button:has-text('获取验证码')")
-            add_log("已提交手机号，等待验证码")
-        elif kind == "phone_login":
-            page.fill("input[placeholder='请输入验证码']", str(cmd.get("code") or ""))
-            box = page.locator("input[type=checkbox]").first
-            try:
-                if not box.is_checked():
-                    box.check(force=True)
-            except Exception:
-                pass
-            page.click("button:has-text('登录')")
-            add_log("已提交验证码")
-        elif kind == "reload_qr":
-            page.reload(wait_until="domcontentloaded")
-            with LOCK:
-                STATE["qr"] = ""
-    except PlaywrightError as exc:
-        add_log(f"操作失败: {str(exc)[:120]}")
 
 
 def finalize(name: str, notice: str, cookies: list[dict], user_agent: str) -> None:
@@ -567,7 +398,7 @@ def finalize(name: str, notice: str, cookies: list[dict], user_agent: str) -> No
         except ValueError:
             payload["notice"] = notice
     with LOCK:
-        STATE.update(state="done", message="", qr="", result={
+        STATE.update(state="done", message="", result={
             "name": name,
             "var_name": var_name,
             "json": json.dumps(payload, ensure_ascii=False),
@@ -581,56 +412,38 @@ def worker(name: str, notice: str, timeout: int, run_id: int) -> None:
     profile_dir = os.path.abspath(os.path.join(PROFILE_ROOT, var_suffix(name)))
     os.makedirs(profile_dir, exist_ok=True)
     add_log(f"浏览器 profile: {profile_dir}")
+    add_log("正在打开 Chrome 窗口…")
 
     try:
         with sync_playwright() as p:
             context = p.chromium.launch_persistent_context(
                 profile_dir,
                 channel="chrome",
-                headless=True,
+                headless=False,
                 locale="zh-CN",
-                viewport=VIEWPORT,
-                user_agent=BROWSER_UA,
+                viewport={"width": 1180, "height": 860},
             )
-            page = None
-            mode = ""
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(CONSOLE_URL, wait_until="domcontentloaded", timeout=60000)
+            add_log("窗口已打开，请扫码或用手机号登录")
+
             deadline = time.time() + timeout
-            last_qr = 0.0
             while time.time() < deadline:
                 with LOCK:
                     if STATE["run_id"] != run_id or STATE["state"] != "running":
                         context.close()
                         return
-                for cmd in take_commands():
-                    if cmd.get("type") == "mode":
-                        new_mode = cmd.get("mode")
-                        if new_mode not in ("qr", "phone"):
-                            continue
-                        try:
-                            if page is None:
-                                page = context.new_page()
-                            page.goto(CONSOLE_URL, wait_until="domcontentloaded", timeout=60000)
-                            if new_mode == "phone":
-                                page.click(".wb-login-v3-methods__item.is-phone", timeout=20000)
-                            mode = new_mode
-                            with LOCK:
-                                STATE.update(mode=mode, qr="")
-                            add_log("微信扫码登录" if mode == "qr" else "手机号登录")
-                        except PlaywrightError as exc:
-                            add_log(f"切换登录方式失败: {str(exc)[:120]}")
-                        continue
-                    apply_command(page, cmd)
-
-                if page is not None and login_ready(page):
+                if page.is_closed():
+                    context.close()
+                    fail("浏览器窗口被关闭了，登录没完成")
+                    return
+                if login_ready(page):
                     cookies = context.cookies()
                     user_agent = page.evaluate("navigator.userAgent")
                     context.close()
                     add_log("登录成功，正在校验 Cookie")
                     finalize(name, notice, cookies, user_agent)
                     return
-                if mode == "qr" and page is not None and time.time() - last_qr > QR_INTERVAL:
-                    last_qr = time.time()
-                    push_qr(page)
                 time.sleep(POLL_INTERVAL)
             context.close()
     except Exception as exc:
@@ -639,6 +452,7 @@ def worker(name: str, notice: str, timeout: int, run_id: int) -> None:
         if not cancelled:
             fail(f"浏览器异常: {type(exc).__name__}: {exc}")
         return
+
     with LOCK:
         cancelled = STATE["run_id"] != run_id or STATE["state"] != "running"
     if not cancelled:
@@ -646,7 +460,7 @@ def worker(name: str, notice: str, timeout: int, run_id: int) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "WorkBuddyPanel/2.0"
+    server_version = "WorkBuddyPanel/3.0"
 
     def log_message(self, fmt, *args):
         return
@@ -683,8 +497,6 @@ class Handler(BaseHTTPRequestHandler):
                     "state": STATE["state"],
                     "message": STATE["message"],
                     "log": list(STATE["log"]),
-                    "qr": STATE["qr"],
-                    "mode": STATE["mode"],
                     "result": None if STATE["result"] is None else {
                         "name": STATE["result"]["name"],
                         "var_name": STATE["result"]["var_name"],
@@ -698,10 +510,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json({"error": "not found"}, 404)
 
-    def queue(self, cmd: dict) -> None:
-        with LOCK:
-            STATE["commands"].append(cmd)
-
     def do_POST(self):
         if self.path == "/api/start":
             data = self.read_json()
@@ -713,52 +521,22 @@ class Handler(BaseHTTPRequestHandler):
                 if STATE["state"] == "running":
                     self.send_json({"error": "已有登录进行中"}, 409)
                     return
-                STATE.update(state="running", name=name, message="", log=[], result=None,
-                             qr="", mode="", commands=[])
+                STATE.update(state="running", name=name, message="", log=[], result=None)
                 run_id = STATE["run_id"] + 1
                 STATE["run_id"] = run_id
-            threading.Thread(target=worker, args=(name, data.get("notice") or "", DEFAULT_TIMEOUT, run_id), daemon=True).start()
-            self.send_json({"ok": True})
-            return
-
-        if self.path == "/api/phone_code":
-            data = self.read_json()
-            if not (data.get("phone") or "").strip():
-                self.send_json({"error": "缺少手机号"}, 400)
-                return
-            self.queue({"type": "phone_code", "phone": data.get("phone")})
-            self.send_json({"ok": True})
-            return
-
-        if self.path == "/api/phone_login":
-            data = self.read_json()
-            if not (data.get("code") or "").strip():
-                self.send_json({"error": "缺少验证码"}, 400)
-                return
-            self.queue({"type": "phone_login", "code": data.get("code")})
-            self.send_json({"ok": True})
-            return
-
-        if self.path == "/api/mode":
-            data = self.read_json()
-            mode = (data.get("mode") or "").strip()
-            if mode not in ("qr", "phone"):
-                self.send_json({"error": "不支持的登录方式"}, 400)
-                return
-            self.queue({"type": "mode", "mode": mode})
-            self.send_json({"ok": True})
-            return
-
-        if self.path == "/api/reload_qr":
-            self.queue({"type": "reload_qr"})
+            threading.Thread(
+                target=worker,
+                args=(name, data.get("notice") or "", DEFAULT_TIMEOUT, run_id),
+                daemon=True,
+            ).start()
             self.send_json({"ok": True})
             return
 
         if self.path == "/api/reset":
             with LOCK:
                 name = STATE.get("name") or ""
-                STATE.update(state="idle", message="", log=[], result=None, qr="", mode="",
-                             commands=[], run_id=STATE["run_id"] + 1)
+                STATE.update(state="idle", message="", log=[], result=None,
+                             run_id=STATE["run_id"] + 1)
             time.sleep(0.6)
             file_path = os.path.abspath(DEFAULT_OUTPUT)
             deleted_file = remove_path(file_path)
@@ -778,14 +556,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/save":
             data = self.read_json()
             line = (data.get("line") or "").strip()
-            if not line or "=" not in line:
+            if not line or "=" not in line and not line.startswith("{"):
                 self.send_json({"error": "内容为空"}, 400)
                 return
             var_name = (data.get("var_name") or "").strip()
-            if not var_name and line.startswith("{"):
-                var_name = "WORKBUDDY_USER_WEB"
             if "=" not in line:
+                if not var_name:
+                    var_name = "WORKBUDDY_USER_WEB"
                 line = f"{var_name}={line}"
+            else:
+                var_name = line.split("=", 1)[0].strip()
             path = os.path.abspath(DEFAULT_OUTPUT)
             try:
                 append_line(path, line, var_name)
@@ -799,7 +579,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="本地网页面板：扫码/手机号登录 WorkBuddy 并输出凭据")
+    parser = argparse.ArgumentParser(description="本地网页面板：弹出 Chrome 登录并输出 WorkBuddy 凭据")
     parser.add_argument("--port", type=int, default=8791)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
