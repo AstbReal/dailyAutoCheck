@@ -230,10 +230,22 @@ Windows 用「任务计划程序」执行同样的 `docker run`，触发时间�
 
 ## 部署到自建面板
 
-除 GitHub Actions 外也可以跑在自建面板上，代码与依赖完全一致，差别只有两点：
+面板装不了 playwright 也能跑 GLaDOS：`Checkin.open_session()` 检测不到 playwright 或浏览器时，
+会自动降级到纯 HTTP 通道（`HttpSession`，标准库 urllib，协议不变：challenge + proof + tsState）。
+armv7 / Alpine（musl）这类 Playwright 根本不支持的环境，直接走这条通道即可。
+
+面板任务命令用仓库根目录的入口脚本：
+
+```
+task glados-checkin/run_glados.py
+```
+
+`glados-checkin` 是订阅同步到脚本目录的子目录名（订阅的 `save_dir`）。环境变量与 Secrets 完全一致：
+`NOTICES` + `GLADOS_USER_*`。通道也可以显式指定：`GLADOS_TRANSPORT=http` 强制 HTTP，
+`GLADOS_TRANSPORT=browser` 强制浏览器。
 
 | 项 | GitHub Actions | 自建面板 |
 | --- | --- | --- |
-| 依赖 | `pip install -r requirements.txt` | 面板预装同版本 |
-| 浏览器 | workflow 里 `playwright install --with-deps chromium` | 面板自带，`PLAYWRIGHT_BROWSERS_PATH` 已配好 |
-| 入口 | shell 命令 | 模块路径，如 `codes.glados.main` |
+| 依赖 | `pip install -r requirements.txt` | 无需第三方包（通知与签到均走标准库） |
+| 浏览器 | workflow 里 `playwright install --with-deps chromium` | 可无浏览器，自动 HTTP 通道 |
+| 入口 | `python -m codes.glados.main` | `task glados-checkin/run_glados.py` |

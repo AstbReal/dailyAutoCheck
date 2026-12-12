@@ -4,6 +4,8 @@ import json
 import os
 import re
 import time
+import urllib.error
+import urllib.request
 
 PANEL_BROWSERS_PATH = "/app/Dumb-Panel/deps/ms-playwright"
 DEFAULT_BROWSERS_PATH = os.path.expanduser("~/.cache/ms-playwright")
@@ -70,6 +72,66 @@ class BrowserSession:
                 pass
 
 
+class HttpSession:
+    """不依赖浏览器的纯 HTTP 会话，供无 playwright 环境（如 armv7 面板）使用。"""
+
+    def __init__(self, checkin, cookie_string):
+        self.checkin = checkin
+        self.cookie = cookie_string or ""
+
+    def headers(self):
+        checkin = self.checkin
+        version = checkin.HTTP_CHROME_VERSION
+        return {
+            "user-agent": checkin.HTTP_UA_TEMPLATE.format(
+                version=f"{version}.0.0.0"),
+            "accept-language": checkin.HTTP_ACCEPT_LANGUAGE,
+            "origin": checkin.BASE_URL,
+            "referer": checkin.BASE_URL + "/console/checkin",
+            "sec-ch-ua": checkin.HTTP_CH_UA.format(version=version),
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": '"Windows"',
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "same-origin",
+            "priority": "u=1, i",
+            "cookie": self.cookie,
+        }
+
+    def fetch(self, url, init):
+        headers = self.headers()
+        headers.update(init.get("headers") or {})
+        body = init.get("body")
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        request = urllib.request.Request(
+            url, data=body, headers=headers,
+            method=init.get("method", "GET"))
+        try:
+            with urllib.request.urlopen(
+                    request, timeout=self.checkin.HTTP_TIMEOUT) as response:
+                text = response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            text = error.read().decode("utf-8", "replace")
+            try:
+                return {"ok": True, "data": json.loads(text)}
+            except json.JSONDecodeError:
+                return {
+                    "ok": False,
+                    "error": f"HTTP {error.code}，响应不是 JSON：{text[:120]}"}
+        except Exception as error:
+            return {
+                "ok": False,
+                "error": f"网络请求失败：{type(error).__name__}: {error}"}
+        try:
+            return {"ok": True, "data": json.loads(text)}
+        except json.JSONDecodeError:
+            return {"ok": False, "error": f"HTTP 响应不是 JSON：{text[:120]}"}
+
+    def close(self):
+        pass
+
+
 class Checkin:
     BASE_URL = "https://www.glados.vip"
     CHECKIN_URL = BASE_URL + "/api/user/checkin"
@@ -94,6 +156,14 @@ class Checkin:
     CHECKIN_ACCEPT = "application/json, text/plain, */*"
     CHECKIN_CONTENT_TYPE = "application/json;charset=UTF-8"
     BROWSER_CHANNEL_ENV = "PLAYWRIGHT_CHANNEL"
+    TRANSPORT_ENV = "GLADOS_TRANSPORT"
+    HTTP_TIMEOUT = 25
+    HTTP_ACCEPT_LANGUAGE = "zh-CN,zh;q=0.9"
+    HTTP_CHROME_VERSION = "158"
+    HTTP_UA_TEMPLATE = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/{version} Safari/537.36")
+    HTTP_CH_UA = ('"Chromium";v="{version}", "Not.A/Brand";v="24", '
+                  '"Google Chrome";v="{version}"')
 
     SUCCESS_CODES = (0, 1)
     CODE_COOKIE_INVALID = -2
@@ -165,7 +235,26 @@ class Checkin:
         major = (browser.version or "").split(".")[0] or "153"
         return cls.UA_TEMPLATE.format(version=f"{major}.0.0.0")
 
+    def browser_available(self):
+        try:
+            import playwright  # noqa: F401
+        except ImportError:
+            return False
+        if os.getenv(self.BROWSER_CHANNEL_ENV):
+            return True
+        return bool(resolve_browsers_path())
+
     def open_session(self, cookie_string):
+        transport = os.getenv(self.TRANSPORT_ENV, "auto").strip().lower()
+        if transport == "http":
+            return HttpSession(self, cookie_string)
+        if not self.browser_available():
+            if transport == "browser":
+                raise RuntimeError(
+                    "指定了 browser 通道，但 playwright 或浏览器不可用；"
+                    f"可改用 {self.TRANSPORT_ENV}=http")
+            print("未检测到 playwright 浏览器，改用 HTTP 通道")
+            return HttpSession(self, cookie_string)
         if not os.getenv(self.BROWSER_CHANNEL_ENV):
             browsers_path = resolve_browsers_path()
             if not browsers_path:

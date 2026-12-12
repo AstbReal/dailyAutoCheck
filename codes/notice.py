@@ -1,5 +1,39 @@
 import json
-import requests
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HTTP_TIMEOUT = 20
+
+
+def read_response(request):
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+            text = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        text = error.read().decode("utf-8", "replace")
+    try:
+        return text, json.loads(text)
+    except json.JSONDecodeError:
+        return text, {}
+
+
+def http_get(url):
+    return read_response(urllib.request.Request(url, method="GET"))
+
+
+def http_post(url, payload, form=False, headers=None):
+    if form:
+        body = urllib.parse.urlencode(payload).encode("utf-8")
+        content_type = "application/x-www-form-urlencoded"
+    else:
+        body = json.dumps(payload).encode("utf-8")
+        content_type = "application/json"
+    request = urllib.request.Request(url, data=body, method="POST")
+    request.add_header("content-type", content_type)
+    for key, value in (headers or {}).items():
+        request.add_header(key, value)
+    return read_response(request)
 
 
 class MsgSender:
@@ -137,12 +171,12 @@ class MsgSender:
             "channel": "wechat",
             "template": "markdown"
         }
-        resp = requests.post("http://www.pushplus.plus/send", data=payload)
-        resp_json = resp.json()
-        if resp_json["code"] == 200:
+        text, resp_json = http_post(
+            "http://www.pushplus.plus/send", payload, form=True)
+        if resp_json.get("code") == 200:
             print(f"[Pushplus]Send message to Pushplus successfully.")
-        if resp_json["code"] != 200:
-            print(f"[Pushplus][Send Message Response]{resp.text}")
+        if resp_json.get("code") != 200:
+            print(f"[Pushplus][Send Message Response]{text}")
             return -1
         return 0
 
@@ -153,13 +187,12 @@ class MsgSender:
             "title": title,
             "desp": content,
         }
-        resp = requests.post(
-            f"https://sctapi.ftqq.com/{sendkey}.send", data=payload)
-        resp_json = resp.json()
-        if resp_json["code"] == 0:
+        text, resp_json = http_post(
+            f"https://sctapi.ftqq.com/{sendkey}.send", payload, form=True)
+        if resp_json.get("code") == 0:
             print(f"[ServerChan]Send message to ServerChan successfully.")
-        if resp_json["code"] != 0:
-            print(f"[ServerChan][Send Message Response]{resp.text}")
+        if resp_json.get("code") != 0:
+            print(f"[ServerChan][Send Message Response]{text}")
             return -1
         return 0
 
@@ -170,10 +203,9 @@ class MsgSender:
 
         get_token_url = f"https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid={wepid}&corpsecret={wsecret}"
 
-        resp = requests.get(get_token_url)
-        resp_json = resp.json()
-        if resp_json["errcode"] != 0:
-            print(f"[Wecom] [Get Token Response]{resp.text}")
+        text, resp_json = http_get(get_token_url)
+        if resp_json.get("errcode") != 0:
+            print(f"[Wecom] [Get Token Response]{text}")
         access_token = resp_json.get('access_token')
 
         if access_token is None or len(access_token) == 0:
@@ -190,12 +222,11 @@ class MsgSender:
                 },
                 "duplicate_check_interval": 600
             }
-            resp = requests.post(send_msg_url, data=json.dumps(data))
-            resp_json = resp.json()
-            if resp_json["errcode"] == 0:
+            text, resp_json = http_post(send_msg_url, data)
+            if resp_json.get("errcode") == 0:
                 print("[WeCom] Send message to WeCom successfully.")
-            if resp_json["errcode"] != 0:
-                print(f"[WeCom] [Send Message Response]{resp.text}")
+            if resp_json.get("errcode") != 0:
+                print(f"[WeCom] [Send Message Response]{text}")
                 return -1
         return 0
 
@@ -205,10 +236,9 @@ class MsgSender:
         weCom_corpId, weCom_corpSecret, weCom_agentId = tokens
 
         get_token_url = f"https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid={weCom_corpId}&corpsecret={weCom_corpSecret}"
-        resp = requests.get(get_token_url)
-        resp_json = resp.json()
-        if resp_json["errcode"] != 0:
-            print(f"[WeCom][Get Token Response]{resp.text}")
+        text, resp_json = http_get(get_token_url)
+        if resp_json.get("errcode") != 0:
+            print(f"[WeCom][Get Token Response]{text}")
         access_token = resp_json.get('access_token')
         if access_token is None or len(access_token) == 0:
             return -1
@@ -222,33 +252,28 @@ class MsgSender:
             },
             "duplicate_check_interval": 600
         }
-        resp = requests.post(send_msg_url, data=json.dumps(data))
-        resp_json = resp.json()
-        if resp_json["errcode"] == 0:
+        text, resp_json = http_post(send_msg_url, data)
+        if resp_json.get("errcode") == 0:
             print(f"[WeCom] Send message to WeCom successfully.")
-        if resp_json["errcode"] != 0:
-            print(f"[WeCom] [Send Message Response]{resp.text}")
+        if resp_json.get("errcode") != 0:
+            print(f"[WeCom] [Send Message Response]{text}")
             return -1
         return 0
 
     def weCom_bot(self, webhook, title, content):
         assert type(webhook) == str, "Wrong type for WeCom webhook token."
         assert "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?" in webhook, "Please use the whole webhook url."
-        headers = {
-            'Content-Type': "application/json"
-        }
         data = {
             "msgtype": "text",
             "text": {
                 "content": content
             }
         }
-        resp = requests.post(webhook, headers=headers, data=json.dumps(data))
-        resp_json = resp.json()
-        if resp_json["errcode"] == 0:
+        text, resp_json = http_post(webhook, data)
+        if resp_json.get("errcode") == 0:
             print(f"[WeCom_bot] Send message to WeCom successfully.")
-        if resp_json["errcode"] != 0:
-            print(f"[WeCom_bot] [Send Message Response]{resp.text}")
+        if resp_json.get("errcode") != 0:
+            print(f"[WeCom_bot] [Send Message Response]{text}")
             return -1
         return 0
 
@@ -256,21 +281,16 @@ class MsgSender:
         assert type(device_key) == str, "Wrong type for bark token."
 
         url = "https://api.day.app/push"
-        headers = {
-            "content-type": "application/json",
-            "charset": "utf-8"
-        }
         data = {
             "title": title,
             "body": content,
             "device_key": device_key
         }
 
-        resp = requests.post(url, headers=headers, data=json.dumps(data))
-        resp_json = resp.json()
-        if resp_json["code"] == 200:
+        text, resp_json = http_post(url, data)
+        if resp_json.get("code") == 200:
             print(f"[Bark] Send message to Bark successfully.")
-        if resp_json["code"] != 200:
-            print(f"[Bark] [Send Message Response]{resp.text}")
+        if resp_json.get("code") != 200:
+            print(f"[Bark] [Send Message Response]{text}")
             return -1
         return 0
