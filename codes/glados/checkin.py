@@ -107,22 +107,27 @@ class HttpSession:
         request = urllib.request.Request(
             url, data=body, headers=headers,
             method=init.get("method", "GET"))
-        try:
-            with urllib.request.urlopen(
-                    request, timeout=self.checkin.HTTP_TIMEOUT) as response:
-                text = response.read().decode("utf-8", "replace")
-        except urllib.error.HTTPError as error:
-            text = error.read().decode("utf-8", "replace")
+        for attempt in range(2):
             try:
-                return {"ok": True, "data": json.loads(text)}
-            except json.JSONDecodeError:
+                with urllib.request.urlopen(
+                        request, timeout=self.checkin.HTTP_TIMEOUT) as response:
+                    text = response.read().decode("utf-8", "replace")
+                break
+            except urllib.error.HTTPError as error:
+                text = error.read().decode("utf-8", "replace")
+                try:
+                    return {"ok": True, "data": json.loads(text)}
+                except json.JSONDecodeError:
+                    return {
+                        "ok": False,
+                        "error": f"HTTP {error.code}，响应不是 JSON：{text[:120]}"}
+            except Exception as error:
+                if attempt == 0:
+                    time.sleep(self.checkin.HTTP_RETRY_DELAY)
+                    continue
                 return {
                     "ok": False,
-                    "error": f"HTTP {error.code}，响应不是 JSON：{text[:120]}"}
-        except Exception as error:
-            return {
-                "ok": False,
-                "error": f"网络请求失败：{type(error).__name__}: {error}"}
+                    "error": f"网络请求失败：{type(error).__name__}: {error}"}
         try:
             return {"ok": True, "data": json.loads(text)}
         except json.JSONDecodeError:
@@ -158,6 +163,7 @@ class Checkin:
     BROWSER_CHANNEL_ENV = "PLAYWRIGHT_CHANNEL"
     TRANSPORT_ENV = "GLADOS_TRANSPORT"
     HTTP_TIMEOUT = 25
+    HTTP_RETRY_DELAY = 2
     HTTP_ACCEPT_LANGUAGE = "zh-CN,zh;q=0.9"
     HTTP_CHROME_VERSION = "158"
     HTTP_UA_TEMPLATE = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
